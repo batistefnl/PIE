@@ -1,79 +1,90 @@
 # PIE MSXS-03 — Adaptation frugale d'un modèle ML à un domaine connexe
 
-Projet Ingénierie & Entreprise (PIE) ISAE-SUPAERO 2026/2027.
+Projet Ingénierie & Entreprise (PIE), ISAE-SUPAERO 2026/2027.
 
-**Objectif :** au lieu de réentraîner un modèle de zéro avec peu de données, adapter un modèle
-déjà appris sur un domaine source vers un domaine connexe (transfer learning).
-Le cas d'usage est la prédiction de la **RUL** (Remaining Useful Life, nombre de cycles restants
-avant panne) de turboréacteurs à partir du jeu de données NASA **C-MAPSS**.
+**Objectif :** adapter un modèle déjà entraîné sur un domaine vers un domaine proche disposant de
+peu de données (transfer learning), plutôt que de repartir de zéro.
+**Cas d'usage :** prédire la **RUL** (Remaining Useful Life, nombre de cycles restants avant panne)
+de turboréacteurs à partir du jeu de données NASA **C-MAPSS**.
 
-**Livrables :** méthodologie générique documentée d'adaptation de modèle + code Python lisible et reproductible.
-
-## Données C-MAPSS
-
-| Jeu   | Moteurs train / test | Conditions de vol | Modes de panne      |
-|-------|----------------------|-------------------|---------------------|
-| FD001 | 100 / 100            | 1 (niveau mer)    | 1 (HPC)             |
-| FD002 | 260 / 259            | 6                 | 1 (HPC)             |
-| FD003 | 100 / 100            | 1 (niveau mer)    | 2 (HPC + Fan)       |
-| FD004 | 248 / 249            | 6                 | 2 (HPC + Fan)       |
-
-Chaque ligne = un cycle : id moteur, cycle, 3 réglages opérationnels, 21 capteurs.
-Les fichiers `RUL_FD00x.txt` donnent la RUL réelle à la fin de chaque série de test.
-Détails : `CMAPSS_dataset/test_data/readme.txt` et `CMAPSS_dataset/Damage Propagation Modeling.pdf`.
+> Ce dépôt ne contient **que le code**. Les données, comptes rendus, présentations et documents
+> du projet sont sur le **Google Drive** de l'équipe (`MyDrive/PIE/`).
 
 ## Organisation
 
+Les dossiers sont numérotés dans l'ordre de lecture.
+
 ```
-.
-├── PIE_MSXS-03.pdf                  # Sujet du projet
-├── MSXS-03_PdD.docx                 # Plan de développement
-├── ISAE-PIE-PlanProjetAdaptatif-*.docx
-├── diapo/                           # Présentations (sprints, modèles, résultats)
-└── CMAPSS_dataset/
-    ├── train_data/  test_data/      # Données NASA C-MAPSS (FD001–FD004)
-    ├── notebook_PIE.ipynb           # Exploration initiale
-    ├── comparaison_dataset.ipynb    # Comparaison des 4 sous-jeux (colonnes constantes, RUL…)
-    ├── CR/  Avancement/             # Comptes rendus et suivi
-    └── modeles/
-        ├── pipeline.ipynb, pipeline_compacte.ipynb   # Préparation commune (RUL, normalisation, fenêtres 30 cycles)
-        ├── MLP/                     # MLP + pipelines de régression scikit-learn (GridSearchCV)
-        ├── XGBoost.ipynb
-        ├── LSTM.ipynb
-        ├── Modele03TCN_EN.ipynb     # Temporal Convolutional Network
-        ├── transformer.ipynb
-        └── transformer_toutes_vars_pipeline (1).ipynb  # Transformer 24 variables + tests de transfert FD00x
+notebooks/
+├── 1_exploration/
+│   ├── exploration_initiale.ipynb          Premier chargement et exploration des données
+│   └── comparaison_FD001-FD004.ipynb       Comparaison des 4 sous-jeux (capteurs constants, RUL…)
+├── 2_preparation_donnees/
+│   ├── pipeline_detaille.ipynb             Préparation commune, version commentée et expliquée
+│   └── pipeline_compact.ipynb              Même préparation, version courte à réutiliser
+├── 3_machine_learning/
+│   ├── sklearn_regression.ipynb            Régressions scikit-learn (MLP, Random Forest, SVR)
+│   ├── sklearn_regression_rapide.ipynb     Même chose, version optimisée + score par zone de RUL
+│   ├── sklearn_regression_gridsearch.ipynb Recherche d'hyperparamètres (GridSearchCV)
+│   └── xgboost.ipynb                       XGBoost + Optuna
+└── 4_deep_learning/                        (PyTorch)
+    ├── mlp.ipynb                           MLP (préparation des données incluse)
+    ├── mlp_modele_seul.ipynb               Définition / entraînement du MLP seul
+    ├── lstm.ipynb                          LSTM + Optuna
+    ├── tcn.ipynb                           Temporal Convolutional Network + Optuna
+    ├── transformer.ipynb                   Transformer sur variables filtrées + Optuna
+    └── transformer_toutes_variables.ipynb  Transformer 24 variables + tests de transfert FD00x
 ```
 
-## Pipeline commun aux modèles
+## Démarche commune
 
-1. Chargement de `train_FD00x` / `test_FD00x` / `RUL_FD00x`
-2. Calcul de la RUL par moteur et split train/validation **par moteur**
+1. Chargement de `train_FD00x`, `test_FD00x`, `RUL_FD00x`
+2. Calcul de la RUL par moteur, découpage train/validation **par moteur**
 3. Suppression des capteurs constants, normalisation Z-score
 4. Fenêtres glissantes de 30 cycles
-5. Plafonnement de la RUL (piecewise linear)
-6. Entraînement + optimisation des hyperparamètres (Optuna / GridSearchCV)
+5. Plafonnement de la RUL
+6. Entraînement et recherche d'hyperparamètres (Optuna / GridSearchCV)
 7. Évaluation : RMSE et score NASA
 
-## Résultats indicatifs (FD001, d'après les sorties des notebooks)
+### Résultats indicatifs (FD001)
 
 | Modèle | RMSE test | Score NASA |
 |--------|-----------|------------|
 | TCN    | 14.8 ± 0.4 | 398 ± 63 |
 | LSTM   | 15.5 ± 0.4 | 507 ± 37 |
 
-Voir `diapo/resultats_modeles.pptx` pour la comparaison complète.
+Comparaison complète : présentation `resultats_modeles.pptx` sur le Drive.
 
-## Utilisation
+## Données C-MAPSS
 
-Les notebooks sont prévus pour **Google Colab** avec le dossier monté dans
-`/content/drive/MyDrive/PIE/`. Cloner ce dépôt à cet emplacement conserve les chemins.
+| Jeu   | Moteurs train / test | Conditions de vol | Modes de panne |
+|-------|----------------------|-------------------|----------------|
+| FD001 | 100 / 100            | 1                 | 1 (HPC)        |
+| FD002 | 260 / 259            | 6                 | 1 (HPC)        |
+| FD003 | 100 / 100            | 1                 | 2 (HPC + Fan)  |
+| FD004 | 248 / 249            | 6                 | 2 (HPC + Fan)  |
 
-En local :
+Source : [Kaggle — CMAPSS Jet Engine Simulated Data](https://www.kaggle.com/datasets/palbha/cmapss-jet-engine-simulated-data).
+
+Les notebooks lisent les fichiers sur le Drive, à cet emplacement :
+
+```
+MyDrive/PIE/CMAPSS_dataset/
+├── train_data/   train_FD001.txt … train_FD004.txt
+└── test_data/    test_FD001.txt … test_FD004.txt, RUL_FD001.txt … RUL_FD004.txt
+```
+
+## Lancer un notebook
+
+**Sur Google Colab (recommandé)** : ouvrir le notebook depuis GitHub (*Fichier → Ouvrir un notebook → GitHub*),
+puis exécuter ; la première cellule monte le Drive.
+
+**En local** :
 
 ```bash
 pip install -r requirements.txt
 jupyter notebook
 ```
 
-puis adapter la variable de chemin (`/content/drive/MyDrive/PIE/CMAPSS_dataset`) en tête de notebook.
+puis remplacer le chemin `/content/drive/MyDrive/PIE/CMAPSS_dataset` en tête du notebook par
+le dossier local contenant les données.

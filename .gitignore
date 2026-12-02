@@ -19,3 +19,13 @@ optuna*.db
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Données et documents : stockés sur le Google Drive, pas dans le dépôt
+CMAPSS_dataset/
+data/
+*.txt
+!requirements.txt
+*.pdf
+*.docx
+*.pptx
+*.xlsx
