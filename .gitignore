@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+.venv/
+venv/
+env/
+
+# Modèles / sorties générées
+*.pt
+*.pth
+*.pkl
+*.joblib
+optuna*.db
+
+# Fichiers temporaires Office / OS
+~$*
+.~lock.*
+.DS_Store
+Thumbs.db
+desktop.ini
