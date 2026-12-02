@@ -7,14 +7,19 @@ peu de données (transfer learning), plutôt que de repartir de zéro.
 **Cas d'usage :** prédire la **RUL** (Remaining Useful Life, nombre de cycles restants avant panne)
 de turboréacteurs à partir du jeu de données NASA **C-MAPSS**.
 
-> Ce dépôt ne contient **que le code**. Les données, comptes rendus, présentations et documents
+> Ce dépôt contient **le code et le dataset**. Les comptes rendus, présentations et documents
 > du projet sont sur le **Google Drive** de l'équipe (`MyDrive/PIE/`).
 
 ## Organisation
 
-Les dossiers sont numérotés dans l'ordre de lecture.
+Les dossiers de notebooks sont numérotés dans l'ordre de lecture.
 
 ```
+data/                                       Dataset NASA C-MAPSS (voir plus bas)
+├── readme.txt                              Description officielle des données
+├── train_data/                             train_FD001.txt … train_FD004.txt
+└── test_data/                              test_FD00x.txt + RUL_FD00x.txt (RUL réelle)
+
 notebooks/
 ├── 1_exploration/
 │   ├── exploration_initiale.ipynb          Premier chargement et exploration des données
@@ -66,13 +71,9 @@ Comparaison complète : présentation `resultats_modeles.pptx` sur le Drive.
 
 Source : [Kaggle — CMAPSS Jet Engine Simulated Data](https://www.kaggle.com/datasets/palbha/cmapss-jet-engine-simulated-data).
 
-Les notebooks lisent les fichiers sur le Drive, à cet emplacement :
-
-```
-MyDrive/PIE/CMAPSS_dataset/
-├── train_data/   train_FD001.txt … train_FD004.txt
-└── test_data/    test_FD001.txt … test_FD004.txt, RUL_FD001.txt … RUL_FD004.txt
-```
+Chaque ligne = un cycle moteur : id moteur, cycle, 3 réglages opérationnels, 21 capteurs.
+Les fichiers sont dans `data/` (≈ 43 Mo). Les notebooks les lisent par défaut sur le Drive
+(`MyDrive/PIE/CMAPSS_dataset/`), qui a la même structure `train_data/` / `test_data/`.
 
 ## Lancer un notebook
 
@@ -87,4 +88,4 @@ jupyter notebook
 ```
 
 puis remplacer le chemin `/content/drive/MyDrive/PIE/CMAPSS_dataset` en tête du notebook par
-le dossier local contenant les données.
+`../../data` (chemin du dossier `data/` vu depuis un notebook).

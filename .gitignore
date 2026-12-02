@@ -20,11 +20,7 @@ optuna*.db
 Thumbs.db
 desktop.ini
 
-# Données et documents : stockés sur le Google Drive, pas dans le dépôt
-CMAPSS_dataset/
-data/
-*.txt
-!requirements.txt
+# Documents : stockés sur le Google Drive, pas dans le dépôt
 *.pdf
 *.docx
 *.pptx
