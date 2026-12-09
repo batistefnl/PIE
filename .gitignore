@@ -25,3 +25,6 @@ desktop.ini
 *.docx
 *.pptx
 *.xlsx
+
+# Exports de la pipeline (pipeline_etapes/executer_pipeline.py)
+sorties/
