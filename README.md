@@ -17,6 +17,7 @@ Les dossiers de notebooks sont numérotés dans l'ordre de lecture.
 ```
 cmapss_tl/                                  Pipeline de données commune (package Python testé, voir plus bas)
 pipeline_etapes/                            Même pipeline en scripts Python, une étape par fichier (01_… à 08_…)
+modeles/                                    Modèles en scripts Python branchés sur la pipeline (transformer.py)
 tests/                                      Tests de la pipeline (pytest)
 data/                                       Dataset NASA C-MAPSS (voir plus bas)
 ├── readme.txt                              Description officielle des données
@@ -40,8 +41,7 @@ notebooks/
     ├── mlp_modele_seul.ipynb               Définition / entraînement du MLP seul
     ├── lstm.ipynb                          LSTM + Optuna
     ├── tcn.ipynb                           Temporal Convolutional Network + Optuna
-    ├── transformer.ipynb                   Transformer sur variables filtrées + Optuna
-    └── transformer_toutes_variables.ipynb  Transformer 24 variables + tests de transfert FD00x
+    └── transformer.ipynb                   Transformer 24 variables + successive halving + tests de transfert FD00x
 ```
 
 ## Pipeline de données commune : `cmapss_tl`
@@ -80,6 +80,24 @@ results.append({**data.run_info(), "model": "LSTM", **metrics})
   stocker avec chaque résultat.
 
 Tests : `pip install pytest` puis `pytest` à la racine du dépôt.
+
+## Modèles en scripts : `modeles/`
+
+Versions Python des notebooks de modèles, qui chargent leurs données avec `build_transfer_data`.
+[`modeles/transformer.py`](modeles/transformer.py) entraîne le Transformer sur la source avec
+plusieurs graines et, si une cible est donnée, l'évalue sans adaptation, après fine-tuning sur
+les moteurs du budget, et le compare à un modèle entraîné sur ces seuls moteurs :
+
+```bash
+python modeles/transformer.py                                   # FD001, réglages par défaut
+python modeles/transformer.py --recherche                       # + recherche d'hyperparamètres
+python modeles/transformer.py --cible FD002 --budget 5 --params sorties/transformer_FD001_params.json
+```
+
+La recherche d'hyperparamètres est un *successive halving* (9 configurations entraînées 3 époques,
+les 3 meilleures poursuivies jusqu'à 9, la meilleure jusqu'à 27) : quelques minutes sur un CPU
+de portable, là où Optuna prenait plus d'une heure. Les résultats (une ligne par graine et par
+bras, avec `run_info()`) et les hyperparamètres retenus sont écrits dans `sorties/`.
 
 ## Démarche commune (notebooks existants)
 
