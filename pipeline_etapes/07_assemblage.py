@@ -9,7 +9,7 @@ Utilisation : python pipeline_etapes/07_assemblage.py --source FD001 --cible FD0
 
 import _commun
 from cmapss_tl import (
-    SENSORS_14, Normalizer, PipelineConfig, assign_conditions, build_transfer_data,
+    Normalizer, PipelineConfig, assign_conditions, build_transfer_data,
     few_shot_units, load_subset, make_windows, split_units,
 )
 

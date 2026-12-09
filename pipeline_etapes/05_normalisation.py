@@ -14,7 +14,9 @@ Utilisation : python pipeline_etapes/05_normalisation.py --source FD001 --cible 
 """
 
 import _commun
-from cmapss_tl import SENSORS_14, Normalizer, assign_conditions, few_shot_units, load_subset, split_units
+from cmapss_tl import Normalizer, PipelineConfig, assign_conditions, few_shot_units, load_subset, split_units
+
+VARIABLES = PipelineConfig().feature_columns  # par défaut : les 24 colonnes
 
 import numpy as np
 import pandas as pd
@@ -31,7 +33,7 @@ def main() -> None:
     _commun.titre(f"Étape 5 - Normalisation par condition ({args.source} -> {args.cible})")
     source = charger(args.source)
     src_train, _ = split_units(source["unit"].unique(), 0.2, 42)
-    norm_source = Normalizer("condition", SENSORS_14).fit(source[source["unit"].isin(src_train)])
+    norm_source = Normalizer("condition", VARIABLES).fit(source[source["unit"].isin(src_train)])
     print(f"Normaliseur source ajusté sur {len(src_train)} moteurs, "
           f"conditions couvertes : {norm_source.fitted_conditions}")
 
@@ -42,7 +44,7 @@ def main() -> None:
         n = max(1, round(n * len(reservoir)))
     budget = few_shot_units(reservoir, n, args.graine_fewshot)
     lignes_budget = cible[cible["unit"].isin(budget)]
-    norm_cible = Normalizer("condition", SENSORS_14).fit(lignes_budget)
+    norm_cible = Normalizer("condition", VARIABLES).fit(lignes_budget)
     print(f"Normaliseur cible ajusté sur les {len(budget)} moteurs du budget, "
           f"conditions couvertes : {norm_cible.fitted_conditions}")
 
@@ -65,7 +67,7 @@ def main() -> None:
         print("Possible : la source couvre toutes les conditions de la cible.")
     except ValueError as erreur:
         print("Impossible :", erreur)
-    assert np.isfinite(normalise[SENSORS_14].to_numpy()).all()
+    assert np.isfinite(normalise[VARIABLES].to_numpy()).all()
 
 
 if __name__ == "__main__":

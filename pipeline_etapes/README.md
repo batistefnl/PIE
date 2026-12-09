@@ -9,12 +9,12 @@ celui du package [`cmapss_tl`](../cmapss_tl), donc identique à celui des notebo
 |---|---|
 | `01_chargement.py` | lecture des fichiers bruts, contrôles d'intégrité, calcul de la RUL |
 | `02_conditions_de_vol.py` | attribution de l'une des 6 conditions de vol fixes à chaque cycle |
-| `03_selection_variables.py` | choix des 14 capteurs informatifs |
+| `03_selection_variables.py` | variables d'entrée : les 24 colonnes sont gardées, description de chacune |
 | `04_decoupage_par_moteur.py` | train / validation par moteur, tirage du budget few-shot cible |
 | `05_normalisation.py` | z-score par condition de vol, ajusté sur les moteurs d'entraînement |
 | `06_fenetres.py` | fenêtres de 30 cycles, RUL plafonnée à 125, complétion des moteurs de test courts |
 | `07_assemblage.py` | enchaînement manuel des étapes, puis vérification que `build_transfer_data` donne les mêmes tableaux |
-| `08_evaluation.py` | métriques (RMSE, MAE, score NASA) et plancher de référence (RUL constante) |
+| `08_evaluation.py` | métriques (RMSE, MAE) et plancher de référence (RUL constante) |
 | `executer_pipeline.py` | toute la pipeline pour un scénario, export en `.npz` + `.json` |
 
 ## Lancer
@@ -46,7 +46,7 @@ versionné.
 ```python
 import numpy as np
 d = np.load("sorties/FD001-FD002_n5_s0.npz")
-X_train, y_train = d["source_train_X"], d["source_train_y"]   # (N, 30, 14), (N,)
+X_train, y_train = d["source_train_X"], d["source_train_y"]   # (N, 30, 24), (N,)
 X_test, rul_test = d["target_test_X"], d["target_test_rul"]   # une fenêtre par moteur de test
 ```
 

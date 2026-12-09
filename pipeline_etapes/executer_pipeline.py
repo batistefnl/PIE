@@ -33,7 +33,7 @@ def main() -> None:
     p.add_argument("--budget", default="tout", type=_commun.lire_budget,
                    help="moteurs cibles étiquetés : entier, fraction du réservoir, ou 'tout'")
     p.add_argument("--graine-fewshot", default=0, type=int)
-    p.add_argument("--variables", default="sensors14", choices=["sensors14", "sensors21", "all24"])
+    p.add_argument("--variables", default="all24", choices=["all24", "sensors21"])
     p.add_argument("--normalisation", default="condition", choices=["condition", "global", "none"])
     p.add_argument("--stats-cible", default="target", choices=["target", "target_unlabeled", "source"])
     p.add_argument("--fenetre", default=30, type=int)

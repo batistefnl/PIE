@@ -17,11 +17,10 @@ from cmapss_tl import (
     few_shot_units,
     load_subset,
     make_windows,
-    nasa_score,
     rmse,
     split_units,
 )
-from cmapss_tl.constants import EXPECTED_UNITS, SENSORS_14, SUBSETS
+from cmapss_tl.constants import EXPECTED_UNITS, SUBSETS
 from cmapss_tl.io import _fingerprint
 
 
@@ -181,7 +180,7 @@ def test_normaliseur_ajuste_sur_les_moteurs_d_entrainement(raw):
     train_rows = raw["FD002"].train[raw["FD002"].train["unit"].isin(data.source.units["train"])]
     cond = assign_conditions(train_rows)
     for c in range(6):
-        expected = train_rows.loc[cond == c, SENSORS_14].to_numpy().mean(axis=0)
+        expected = train_rows.loc[cond == c, data.feature_names].to_numpy().mean(axis=0)
         np.testing.assert_allclose(norm.mean_[c], expected, rtol=1e-10)
 
 
@@ -198,10 +197,16 @@ def test_normalisation_globale_identique_a_standard_scaler(raw):
 
 
 def test_donnees_d_entrainement_centrees_reduites_par_condition():
-    data = build_transfer_data(source="FD004", window=1, val_fraction=0.0)
-    X = data.source.train.X[:, 0, :]  # window=1 : une ligne par cycle
-    np.testing.assert_allclose(X.mean(axis=0), 0.0, atol=1e-4)
-    np.testing.assert_allclose(X.std(axis=0), 1.0, atol=1e-3)
+    data = build_transfer_data(source="FD004", window=1, val_fraction=0.0, condition_onehot=True)
+    rows = data.source.train.X[:, 0, :]  # window=1 : une ligne par cycle
+    X, cond = rows[:, :24], rows[:, 24:].argmax(axis=1)
+    for c in range(6):
+        Xc = X[cond == c]
+        np.testing.assert_allclose(Xc.mean(axis=0), 0.0, atol=1e-4)
+        # Écart-type 1 dans chaque condition, sauf les colonnes constantes, ramenées à 0.
+        std = Xc.std(axis=0)
+        assert np.all(np.isclose(std, 1.0, atol=1e-3) | np.isclose(std, 0.0, atol=1e-6))
+        assert np.isclose(std, 1.0, atol=1e-3).sum() >= 14
 
 
 def test_options_des_statistiques_cibles():
@@ -219,8 +224,8 @@ def test_options_des_statistiques_cibles():
 
 def test_condition_en_one_hot():
     data = build_transfer_data(source="FD002", condition_onehot=True)
-    assert data.n_features == 14 + 6
-    onehot = data.source.train.X[:, :, 14:]
+    assert data.n_features == 24 + 6
+    onehot = data.source.train.X[:, :, 24:]
     assert set(np.unique(onehot)) == {0.0, 1.0}
     np.testing.assert_array_equal(onehot.sum(axis=2), 1.0)
 
@@ -256,6 +261,7 @@ def test_empreinte_de_configuration_limitee_aux_champs_utiles():
     {"source": "FD005"},
     {"source": "FD001", "target": "FD001"},
     {"features": "sensors99"},
+    {"features": "sensors14"},
     {"features": ["s2", "s2"]},
     {"features": ["T24"]},
     {"normalization": "minmax"},
@@ -273,18 +279,12 @@ def test_configurations_invalides_rejetees(bad):
 
 # ------------------------------------------------------------------------------ métriques
 
-def test_score_nasa_valeurs_de_reference():
-    assert nasa_score([50], [50]) == 0.0
-    assert math.isclose(nasa_score([50], [37]), math.e - 1)   # 13 cycles d'avance
-    assert math.isclose(nasa_score([50], [60]), math.e - 1)   # 10 cycles de retard
-    assert nasa_score([50], [60]) > nasa_score([50], [40])    # le retard coûte plus cher
-
-
 def test_evaluation_plafonnee_et_brute():
     m = evaluate([100, 150], [100, 125], rul_cap=125)
     assert m["rmse_capped"] == 0.0
     assert math.isclose(m["rmse_raw"], rmse([100, 150], [100, 125]))
-    assert m["n"] == 2 and math.isclose(m["nasa_raw_mean"], m["nasa_raw"] / 2)
+    assert m["n"] == 2 and m["mae_raw"] == 12.5
+    assert set(m) == {"n", "rmse_capped", "mae_capped", "rmse_raw", "mae_raw"}
     with pytest.raises(ValueError):
         evaluate([1, 2], [1, np.nan])
 
@@ -299,7 +299,7 @@ def test_outils_torch():
     data = build_transfer_data(source="FD001")
     loader = make_loader(data.source.train, batch_size=64, shuffle=True, seed=0, target_scale=125)
     xb, yb = next(iter(loader))
-    assert xb.shape == (64, 30, 14) and yb.shape == (64,) and float(yb.max()) <= 1.0
+    assert xb.shape == (64, 30, 24) and yb.shape == (64,) and float(yb.max()) <= 1.0
     order_a = next(iter(make_loader(data.source.train, 64, shuffle=True, seed=1)))[1]
     order_b = next(iter(make_loader(data.source.train, 64, shuffle=True, seed=1)))[1]
     assert torch.equal(order_a, order_b)

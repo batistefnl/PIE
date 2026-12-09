@@ -1,6 +1,6 @@
 """Étape 6 - Fenêtres glissantes et cible plafonnée.
 
-Chaque exemple est une fenêtre de 30 cycles consécutifs (14 capteurs normalisés),
+Chaque exemple est une fenêtre de 30 cycles consécutifs (24 variables normalisées),
 étiquetée par la RUL à son dernier cycle, plafonnée à 125 cycles (RUL linéaire par
 morceaux).
 
@@ -9,18 +9,19 @@ morceaux).
   officiel). Les moteurs de test de moins de 30 cycles (6 dans FD002, 11 dans FD004) sont
   complétés en répétant leur premier cycle, pour que tous les moteurs soient évalués.
 
-Format obtenu : X de forme (fenêtres, 30, 14), y de forme (fenêtres,).
+Format obtenu : X de forme (fenêtres, 30, 24), y de forme (fenêtres,).
 
 Utilisation : python pipeline_etapes/06_fenetres.py --source FD004
 """
 
 import _commun
-from cmapss_tl import SENSORS_14, Normalizer, assign_conditions, load_subset, make_windows, split_units
+from cmapss_tl import Normalizer, PipelineConfig, assign_conditions, load_subset, make_windows, split_units
 
 import numpy as np
 
 FENETRE = 30
 PLAFOND = 125
+VARIABLES = PipelineConfig().feature_columns  # par défaut : les 24 colonnes
 
 
 def main() -> None:
@@ -30,12 +31,12 @@ def main() -> None:
     train = r.train.assign(condition=assign_conditions(r.train))
     test = r.test.assign(condition=assign_conditions(r.test))
     moteurs_train, _ = split_units(train["unit"].unique(), 0.2, 42)
-    norm = Normalizer("condition", SENSORS_14).fit(train[train["unit"].isin(moteurs_train)])
+    norm = Normalizer("condition", VARIABLES).fit(train[train["unit"].isin(moteurs_train)])
 
     _commun.titre(f"Étape 6 - Fenêtres de {FENETRE} cycles ({args.source})")
-    fen_train = make_windows(norm.transform(train[train["unit"].isin(moteurs_train)]), SENSORS_14,
+    fen_train = make_windows(norm.transform(train[train["unit"].isin(moteurs_train)]), VARIABLES,
                              FENETRE, rul_cap=PLAFOND, domain=args.source, split="train")
-    fen_test = make_windows(norm.transform(test), SENSORS_14, FENETRE, last_only=True, pad="edge",
+    fen_test = make_windows(norm.transform(test), VARIABLES, FENETRE, last_only=True, pad="edge",
                             rul_cap=PLAFOND, domain=args.source, split="test")
     print(fen_train)
     print(fen_test)
@@ -47,8 +48,8 @@ def main() -> None:
     _commun.titre("Exemple : première fenêtre d'entraînement")
     print(f"Moteur {fen_train.unit[0]}, cycles {fen_train.end_cycle[0] - FENETRE + 1} à "
           f"{fen_train.end_cycle[0]}, cible y = {fen_train.y[0]:.0f} (RUL réelle {fen_train.rul[0]:.0f})")
-    print(f"Trois premiers cycles, capteurs {SENSORS_14[:4]} :")
-    print(np.round(fen_train.X[0, :3, :4], 3))
+    print(f"Trois premiers cycles, variables {VARIABLES[3:8]} :")
+    print(np.round(fen_train.X[0, :3, 3:8], 3))
 
     if (fen_test.n_pad > 0).any():
         i = int(np.flatnonzero(fen_test.n_pad > 0)[0])
