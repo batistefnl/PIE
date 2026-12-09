@@ -15,6 +15,9 @@ de turboréacteurs à partir du jeu de données NASA **C-MAPSS**.
 Les dossiers de notebooks sont numérotés dans l'ordre de lecture.
 
 ```
+cmapss_tl/                                  Pipeline de données commune (package Python testé, voir plus bas)
+pipeline_etapes/                            Même pipeline en scripts Python, une étape par fichier (01_… à 08_…)
+tests/                                      Tests de la pipeline (pytest)
 data/                                       Dataset NASA C-MAPSS (voir plus bas)
 ├── readme.txt                              Description officielle des données
 ├── train_data/                             train_FD001.txt … train_FD004.txt
@@ -25,8 +28,8 @@ notebooks/
 │   ├── exploration_initiale.ipynb          Premier chargement et exploration des données
 │   └── comparaison_FD001-FD004.ipynb       Comparaison des 4 sous-jeux (capteurs constants, RUL…)
 ├── 2_preparation_donnees/
-│   ├── pipeline_detaille.ipynb             Préparation commune, version commentée et expliquée
-│   └── pipeline_compact.ipynb              Même préparation, version courte à réutiliser
+│   ├── pipeline_compact.ipynb              Pipeline commune du benchmark (transfert FD00x → FD00y), justifiée et vérifiée
+│   └── pipeline_detaille.ipynb             Ancienne préparation FD001 seul, commentée (historique)
 ├── 3_machine_learning/
 │   ├── sklearn_regression.ipynb            Régressions scikit-learn (MLP, Random Forest, SVR)
 │   ├── sklearn_regression_rapide.ipynb     Même chose, version optimisée + score par zone de RUL
@@ -41,7 +44,43 @@ notebooks/
     └── transformer_toutes_variables.ipynb  Transformer 24 variables + tests de transfert FD00x
 ```
 
-## Démarche commune
+## Pipeline de données commune : `cmapss_tl`
+
+Tous les modèles du benchmark (LSTM, TCN, Transformer, MLP) doivent charger leurs données
+avec ce package, pour être comparés sur exactement les mêmes données. Chaque choix est
+justifié et vérifié dans [`pipeline_compact.ipynb`](notebooks/2_preparation_donnees/pipeline_compact.ipynb).
+La même démarche existe en scripts Python classiques, une étape par fichier, dans
+[`pipeline_etapes/`](pipeline_etapes/README.md) (avec un export des tableaux en `.npz`).
+
+```python
+from cmapss_tl import build_transfer_data, evaluate
+from cmapss_tl.torch_utils import make_loader, predict, seed_everything
+
+data = build_transfer_data(source="FD001", target="FD002", target_n_train=5, fewshot_seed=0)
+data.source.train.X          # (N, 30, 14) : fenêtres × cycles × capteurs
+train_loader = make_loader(data.source.train, shuffle=True, seed=0, target_scale=125)
+# ... pré-entraînement sur la source, fine-tuning sur data.target.train ...
+metrics = evaluate(data.target.test.rul, predict(model, data.target.test, target_scale=125))
+results.append({**data.run_info(), "model": "LSTM", **metrics})
+```
+
+- **Conditions de vol** : les 6 conditions sont les mêmes points physiques dans les 4 jeux
+  (FD001/FD003 = condition 0) ; elles sont attribuées par centroïdes fixes, sans k-means.
+- **Normalisation** z-score par condition de vol, ajustée sur les moteurs d'entraînement uniquement.
+- **Capteurs** : les 14 informatifs (s2, s3, s4, s7, s8, s9, s11, s12, s13, s14, s15, s17, s20, s21).
+  Les capteurs sont nommés `s1`…`s21` (anciennement `m1`…`m21`).
+- **Fenêtres** de 30 cycles, RUL plafonnée à 125 ; test = dernière fenêtre de chaque moteur.
+  Les moteurs de test plus courts que la fenêtre (6 dans FD002, 11 dans FD004) sont complétés
+  (padding) au lieu d'être supprimés : tous les moteurs de test sont évalués.
+- **Transfert** : découpages par moteur, budget cible en nombre de moteurs (`target_n_train`),
+  tirages emboîtés et reproductibles (`fewshot_seed`).
+- **Évaluation** : RMSE, MAE et score NASA, sur la RUL plafonnée (comparable à la littérature)
+  et non plafonnée ; `run_info()` donne les empreintes de configuration et de données à
+  stocker avec chaque résultat.
+
+Tests : `pip install pytest` puis `pytest` à la racine du dépôt.
+
+## Démarche commune (notebooks existants)
 
 1. Chargement de `train_FD00x`, `test_FD00x`, `RUL_FD00x`
 2. Calcul de la RUL par moteur, découpage train/validation **par moteur**
@@ -67,18 +106,21 @@ Comparaison complète : présentation `resultats_modeles.pptx` sur le Drive.
 | FD001 | 100 / 100            | 1                 | 1 (HPC)        |
 | FD002 | 260 / 259            | 6                 | 1 (HPC)        |
 | FD003 | 100 / 100            | 1                 | 2 (HPC + Fan)  |
-| FD004 | 248 / 249            | 6                 | 2 (HPC + Fan)  |
+| FD004 | 249 / 248            | 6                 | 2 (HPC + Fan)  |
 
 Source : [Kaggle — CMAPSS Jet Engine Simulated Data](https://www.kaggle.com/datasets/palbha/cmapss-jet-engine-simulated-data).
 
 Chaque ligne = un cycle moteur : id moteur, cycle, 3 réglages opérationnels, 21 capteurs.
-Les fichiers sont dans `data/` (≈ 43 Mo). Les notebooks les lisent par défaut sur le Drive
-(`MyDrive/PIE/CMAPSS_dataset/`), qui a la même structure `train_data/` / `test_data/`.
+Les fichiers sont dans `data/` (≈ 43 Mo) ; `cmapss_tl` les lit là par défaut. Les anciens
+notebooks les lisent sur le Drive (`MyDrive/PIE/CMAPSS_dataset/`), qui a la même structure
+`train_data/` / `test_data/`.
 
 ## Lancer un notebook
 
-**Sur Google Colab (recommandé)** : ouvrir le notebook depuis GitHub (*Fichier → Ouvrir un notebook → GitHub*),
-puis exécuter ; la première cellule monte le Drive.
+**Sur Google Colab** : ouvrir le notebook depuis GitHub (*Fichier → Ouvrir un notebook → GitHub*).
+`pipeline_compact.ipynb` clone le dépôt (code + données) dans sa première cellule : pas de
+montage du Drive. Si le dépôt est privé, mettre un jeton GitHub dans `REPO_URL`. Les anciens
+notebooks montent le Drive dans leur première cellule.
 
 **En local** :
 
@@ -87,5 +129,6 @@ pip install -r requirements.txt
 jupyter notebook
 ```
 
-puis remplacer le chemin `/content/drive/MyDrive/PIE/CMAPSS_dataset` en tête du notebook par
+`pipeline_compact.ipynb` trouve seul le package et les données. Pour les anciens notebooks,
+remplacer le chemin `/content/drive/MyDrive/PIE/CMAPSS_dataset` en tête du notebook par
 `../../data` (chemin du dossier `data/` vu depuis un notebook).
