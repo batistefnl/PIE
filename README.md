@@ -29,16 +29,13 @@ notebooks/
 │   ├── exploration_initiale.ipynb          Premier chargement et exploration des données
 │   └── comparaison_FD001-FD004.ipynb       Comparaison des 4 sous-jeux (capteurs constants, RUL…)
 ├── 2_preparation_donnees/
-│   ├── pipeline_compact.ipynb              Pipeline commune du benchmark (transfert FD00x → FD00y), justifiée et vérifiée
-│   └── pipeline_detaille.ipynb             Ancienne préparation FD001 seul, commentée (historique)
+│   └── pipeline_compact.ipynb              Pipeline commune du benchmark (transfert FD00x → FD00y), justifiée et vérifiée
 ├── 3_machine_learning/
-│   ├── sklearn_regression.ipynb            Régressions scikit-learn (MLP, Random Forest, SVR)
-│   ├── sklearn_regression_rapide.ipynb     Même chose, version optimisée + score par zone de RUL
-│   ├── sklearn_regression_gridsearch.ipynb Recherche d'hyperparamètres (GridSearchCV)
-│   └── xgboost.ipynb                       XGBoost + Optuna
+│   └── xgboost.ipynb                       Gradient boosting (XGBoost) + Optuna
 └── 4_deep_learning/                        (PyTorch)
     ├── mlp.ipynb                           MLP (préparation des données incluse)
     ├── mlp_modele_seul.ipynb               Définition / entraînement du MLP seul
+    ├── main_MLP.py, MLP_functions.py       MLP en scripts Python
     ├── lstm.ipynb                          LSTM + Optuna
     ├── tcn.ipynb                           Temporal Convolutional Network + Optuna
     └── transformer.ipynb                   Transformer 24 variables + successive halving + tests de transfert FD00x
@@ -106,7 +103,7 @@ bras, avec `run_info()`) et les hyperparamètres retenus sont écrits dans `sort
 3. Suppression des capteurs constants, normalisation Z-score
 4. Fenêtres glissantes de 30 cycles
 5. Plafonnement de la RUL
-6. Entraînement et recherche d'hyperparamètres (Optuna / GridSearchCV)
+6. Entraînement et recherche d'hyperparamètres (Optuna)
 7. Évaluation : RMSE et score NASA
 
 ### Résultats indicatifs (FD001)
