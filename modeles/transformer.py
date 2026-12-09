@@ -15,6 +15,11 @@ Déroulé :
    après fine-tuning sur les moteurs cibles du budget, et entraîner un modèle sur ces
    seuls moteurs (« cible seule ») : la référence que le transfert doit battre.
 
+Suivi en direct (tqdm) : une barre globale (lots d'entraînement restants, temps restant
+majoré), une barre par entraînement (époque, RMSE de validation, meilleur RMSE, patience)
+et une barre par époque (lots, RMSE d'entraînement). Une ligne de bilan s'affiche après
+chaque entraînement. Les barres vont sur stderr : `> log.txt` garde un journal propre.
+
 Les résultats (une ligne par graine et par bras, avec data.run_info() de la pipeline)
 sont écrits dans sorties/ (non versionné).
 
@@ -30,6 +35,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import os
 import sys
 import time
@@ -48,6 +54,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 from torch import nn  # noqa: E402
+from tqdm import tqdm  # noqa: E402
 
 from cmapss_tl import (  # noqa: E402
     SUBSETS, DomainData, PipelineConfig, TransferData, WindowSet, build_transfer_data, evaluate, rmse,
@@ -123,34 +130,71 @@ class Entrainement:
         self.meilleur_rmse = float("inf")
         self.meilleurs_poids = None
         self.sans_progres = 0
+        self.arret_anticipe = False
 
-    def epoques(self, n: int, patience: int | None = None, verbose: bool = False) -> float:
-        """Poursuit l'entraînement pendant ``n`` époques (moins en cas d'arrêt anticipé)."""
+    def epoques(self, n: int, patience: int | None = None, verbose: bool = False,
+                nom: str | None = None, totale: tqdm | None = None) -> float:
+        """Poursuit l'entraînement pendant ``n`` époques (moins en cas d'arrêt anticipé).
+
+        Suivi en direct : une barre des époques (``nom`` en libellé ; RMSE de validation,
+        meilleur RMSE, patience) et une barre des lots de l'époque en cours (RMSE
+        d'entraînement en cycles, moyenne glissante sur l'époque, dropout actif). ``totale``
+        est une barre de progression globale, en lots, avancée à chaque lot ; en cas d'arrêt
+        anticipé, les lots des époques non faites y sont comptés d'un coup.
+        """
         self._ecrire_etat_aleatoire(self._etat_aleatoire)
         critere = nn.MSELoss()
-        for _ in range(n):
+        arret_anticipe = False
+        barre = tqdm(total=n, desc=nom or "entraînement", unit="époque", position=1, leave=False,
+                     dynamic_ncols=True)
+        for i in range(n):
             self.model.train()
-            for xb, yb in self.loader:
+            lots = tqdm(self.loader, desc=f"époque {self.n_epoques + 1}", unit="lot", position=2, leave=False,
+                        dynamic_ncols=True)
+            somme, nb = 0.0, 0
+            for xb, yb in lots:
                 xb, yb = xb.to(DEVICE), yb.to(DEVICE)
                 self.optimizer.zero_grad()
                 loss = critere(self.model(xb), yb)
                 loss.backward()
                 self.optimizer.step()
+                somme, nb = somme + loss.item() * len(yb), nb + len(yb)
+                lots.set_postfix_str(f"RMSE train {math.sqrt(somme / nb) * self.echelle:.2f}", refresh=False)
+                if totale is not None:
+                    totale.update(1)
+            lots.close()
             self.n_epoques += 1
 
             rmse_val = rmse(self.val.y, predict(self.model, self.val, target_scale=self.echelle))
             if verbose:
-                print(f"    époque {self.n_epoques:02d} | RMSE val : {rmse_val:.2f}")
+                tqdm.write(f"    époque {self.n_epoques:02d} | RMSE train : {math.sqrt(somme / nb) * self.echelle:.2f}"
+                           f" | RMSE val : {rmse_val:.2f}")
             if rmse_val < self.meilleur_rmse:
                 self.meilleur_rmse, self.meilleure_epoque = rmse_val, self.n_epoques
                 self.meilleurs_poids = copy.deepcopy(self.model.state_dict())
                 self.sans_progres = 0
             else:
                 self.sans_progres += 1
+            suivi = (f"val {rmse_val:.2f} | meilleur {self.meilleur_rmse:.2f} (ép. {self.meilleure_epoque})")
+            if patience is not None:
+                suivi += f" | sans progrès {self.sans_progres}/{patience}"
+            barre.set_postfix_str(suivi, refresh=False)
+            barre.update(1)
             if patience is not None and self.sans_progres >= patience:
+                arret_anticipe = True
+                if totale is not None:
+                    totale.update((n - i - 1) * len(self.loader))
                 break
+        barre.close()
+        self.arret_anticipe = arret_anticipe
         self._etat_aleatoire = self._lire_etat_aleatoire()
         return self.meilleur_rmse
+
+    def bilan(self, libelle: str, duree: float) -> str:
+        """Une ligne de bilan après un entraînement, pour le journal."""
+        arret = ", arrêt anticipé" if self.arret_anticipe else ""
+        return (f"  {libelle:<12} | {self.n_epoques} époques (meilleure : {self.meilleure_epoque}{arret}) "
+                f"| RMSE val : {self.meilleur_rmse:.2f} | {duree:.0f} s")
 
     def meilleur_modele(self) -> nn.Module:
         self.model.load_state_dict(self.meilleurs_poids)
@@ -194,18 +238,32 @@ def successive_halving(configs: list[dict], creer, n_min: int = 3, n_max: int = 
     ainsi de suite jusqu'à ``n_max`` époques ou une seule configuration. Les mauvaises
     configurations sont abandonnées tôt. ``creer(params)`` renvoie un :class:`Entrainement`.
     """
+    # Nombre total d'époques du calendrier, connu d'avance (pas d'arrêt anticipé ici).
+    total, n, b, fait = 0, len(configs), n_min, 0
+    while True:
+        total += n * (b - fait)
+        if n == 1 or b >= n_max:
+            break
+        n, fait, b = max(1, n // eta), b, min(b * eta, n_max)
+
+    numeros = {id(p): i + 1 for i, p in enumerate(configs)}
     en_course = [creer(p) for p in configs]
     budget, historique = n_min, []
+    barre = tqdm(total=total, desc="Recherche", unit="époque", position=0, dynamic_ncols=True)
     while True:
         debut = time.time()
-        for e in en_course:
-            e.epoques(budget - e.n_epoques)
+        for rang, e in enumerate(en_course):
+            nom = f"palier {budget} ép. · config {numeros[id(e.params)]} ({rang + 1}/{len(en_course)})"
+            a_faire = budget - e.n_epoques
+            e.epoques(a_faire, nom=nom)
+            barre.update(a_faire)
         en_course.sort(key=lambda e: e.meilleur_rmse)
-        print(f"  palier {budget:2d} époques | {len(en_course)} configuration(s) | "
-              f"{time.time() - debut:4.0f} s | RMSE val : {[round(e.meilleur_rmse, 2) for e in en_course]}")
+        tqdm.write(f"  palier {budget:2d} époques | {len(en_course)} configuration(s) | "
+                   f"{time.time() - debut:4.0f} s | RMSE val : {[round(e.meilleur_rmse, 2) for e in en_course]}")
         historique += [{"epoques": budget, "rang": rang + 1, "rmse_val": e.meilleur_rmse, **e.params}
                        for rang, e in enumerate(en_course)]
         if len(en_course) == 1 or budget >= n_max:
+            barre.close()
             return en_course[0].params, pd.DataFrame(historique)
         en_course = en_course[:max(1, len(en_course) // eta)]
         budget = min(budget * eta, n_max)
@@ -318,32 +376,49 @@ def main() -> None:
     # 3-4. Entraînement source, puis transfert
     lignes = []
     src, tgt = data.source, data.target
-    for graine in args.graines:
+    avec_cible = tgt is not None and tgt.train is not None
+
+    # Barre globale en lots d'entraînement (le coût réel), au maximum d'époques : un arrêt
+    # anticipé y compte d'un coup les lots restants, donc le temps restant est un majorant.
+    def n_lots(ws: WindowSet) -> int:
+        return math.ceil(len(ws.y) / params["batch_size"])
+    lots_graine = n_lots(src.train) + (2 * n_lots(tgt.train) if avec_cible else 0)
+    totale = tqdm(total=len(args.graines) * args.epoques * lots_graine, desc="Total", unit="lot",
+                  position=0, dynamic_ncols=True)
+
+    for k, graine in enumerate(args.graines, start=1):
         debut = time.time()
-        print(f"\nGraine {graine}")
-        e = creer(params, src, graine)
-        e.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
+        tqdm.write(f"\nGraine {graine} ({k}/{len(args.graines)})")
+        totale.set_postfix_str(f"graine {graine} ({k}/{len(args.graines)})")
+
+        def entrainer(e: Entrainement, bras: str) -> Entrainement:
+            t0 = time.time()
+            e.epoques(args.epoques, patience=args.patience, verbose=args.verbose,
+                      nom=f"graine {graine} · {bras}", totale=totale)
+            tqdm.write(e.bilan(bras, time.time() - t0))
+            return e
+
+        e = entrainer(creer(params, src, graine), "source")
         modele_source = e.meilleur_modele()
         lignes_graine = [resultat(data, "source", src, graine, params, modele_source, e)]
 
         if tgt is not None:
             lignes_graine.append(resultat(data, "sans adaptation", tgt, graine, params, modele_source, e))
-            if tgt.train is not None:
-                ft = Entrainement(copy.deepcopy(modele_source), params, tgt.train, tgt.val, cap, graine,
-                                  lr=args.lr_fine_tuning)
-                ft.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
+            if avec_cible:
+                ft = entrainer(Entrainement(copy.deepcopy(modele_source), params, tgt.train, tgt.val, cap, graine,
+                                            lr=args.lr_fine_tuning), "fine-tuning")
                 lignes_graine.append(resultat(data, "fine-tuning", tgt, graine, params, ft.meilleur_modele(), ft))
 
-                seule = creer(params, tgt, graine)
-                seule.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
+                seule = entrainer(creer(params, tgt, graine), "cible seule")
                 lignes_graine.append(resultat(data, "cible seule", tgt, graine, params,
                                               seule.meilleur_modele(), seule))
 
         for ligne in lignes_graine:
-            print(f"  {ligne['bras']:<16} ({ligne['evalue_sur']}) | RMSE test : {ligne['rmse_capped']:6.2f} "
-                  f"(non plafonné : {ligne['rmse_raw']:6.2f}) | MAE test : {ligne['mae_capped']:6.2f}")
-        print(f"  durée : {time.time() - debut:.0f} s")
+            tqdm.write(f"  {ligne['bras']:<16} ({ligne['evalue_sur']}) | RMSE test : {ligne['rmse_capped']:6.2f} "
+                       f"(non plafonné : {ligne['rmse_raw']:6.2f}) | MAE test : {ligne['mae_capped']:6.2f}")
+        tqdm.write(f"  durée : {time.time() - debut:.0f} s")
         lignes += lignes_graine
+    totale.close()
 
     resultats = pd.DataFrame(lignes)
     fichier = sortie / f"transformer_{nom}.csv"
