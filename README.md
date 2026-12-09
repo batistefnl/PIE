@@ -17,7 +17,7 @@ Les dossiers de notebooks sont numérotés dans l'ordre de lecture.
 ```
 cmapss_tl/                                  Pipeline de données commune (package Python testé, voir plus bas)
 pipeline_etapes/                            Même pipeline en scripts Python, une étape par fichier (01_… à 08_…)
-modeles/                                    Modèles en scripts Python branchés sur la pipeline (transformer.py)
+modeles/                                    Modèles en scripts Python branchés sur la pipeline (transformer, LSTM, MLP)
 tests/                                      Tests de la pipeline (pytest)
 data/                                       Dataset NASA C-MAPSS (voir plus bas)
 ├── readme.txt                              Description officielle des données
@@ -98,6 +98,19 @@ La recherche d'hyperparamètres est un *successive halving* (9 configurations en
 les 3 meilleures poursuivies jusqu'à 9, la meilleure jusqu'à 27) : quelques minutes sur un CPU
 de portable, là où Optuna prenait plus d'une heure. Les résultats (une ligne par graine et par
 bras, avec `run_info()`) et les hyperparamètres retenus sont écrits dans `sorties/`.
+
+[`modeles/lstm.py`](modeles/lstm.py) et [`modeles/mlp.py`](modeles/mlp.py) ont la même ligne de
+commande et suivent le même protocole. Ils ne définissent que leur réseau, leurs réglages par défaut
+et leur espace de recherche ; entraînement, recherche, évaluation et sorties sont dans
+[`modeles/commun.py`](modeles/commun.py), pour que les modèles ne diffèrent que par leur architecture.
+Pour le benchmark, ils écrivent en plus le nombre de paramètres et la durée d'entraînement (colonnes
+`n_parametres` et `duree_s`), la RUL prédite pour chaque moteur de test (`*_predictions.csv`) et un
+`*_config.json` (arguments, configuration de la pipeline, moteurs de chaque jeu, versions) :
+
+```bash
+python modeles/lstm.py --recherche      # LSTM sur FD001 -> sorties/lstm_FD001*.csv
+python modeles/mlp.py --recherche       # MLP sur FD001  -> sorties/mlp_FD001*.csv
+```
 
 ## Démarche commune (notebooks existants)
 
