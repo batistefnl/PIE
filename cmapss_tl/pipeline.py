@@ -46,9 +46,9 @@ class PipelineConfig:
         lequel il est transféré, ou ``None`` pour une expérience mono-domaine.
 
     Variables
-        ``features`` : ``"sensors14"`` (par défaut, les capteurs informatifs),
-        ``"sensors21"``, ``"all24"`` (3 réglages + 21 capteurs) ou un tuple explicite de
-        noms de colonnes. ``condition_onehot`` : ajouter 6 colonnes one-hot donnant la
+        ``features`` : ``"all24"`` (par défaut : les 3 réglages et les 21 capteurs, aucune
+        colonne supprimée), ``"sensors21"`` (les 21 capteurs, sans les réglages) ou un tuple
+        explicite de noms de colonnes. ``condition_onehot`` : ajouter 6 colonnes one-hot donnant la
         condition de vol.
 
     Normalisation
@@ -93,7 +93,7 @@ class PipelineConfig:
 
     source: str = "FD001"
     target: str | None = None
-    features: str | tuple[str, ...] = "sensors14"
+    features: str | tuple[str, ...] = "all24"
     condition_onehot: bool = False
     normalization: NormalizationMode = "condition"
     target_norm_stats: TargetNormStats = "target"

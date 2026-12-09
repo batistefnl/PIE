@@ -57,7 +57,7 @@ from cmapss_tl import build_transfer_data, evaluate
 from cmapss_tl.torch_utils import make_loader, predict, seed_everything
 
 data = build_transfer_data(source="FD001", target="FD002", target_n_train=5, fewshot_seed=0)
-data.source.train.X          # (N, 30, 14) : fenêtres × cycles × capteurs
+data.source.train.X          # (N, 30, 24) : fenêtres × cycles × variables
 train_loader = make_loader(data.source.train, shuffle=True, seed=0, target_scale=125)
 # ... pré-entraînement sur la source, fine-tuning sur data.target.train ...
 metrics = evaluate(data.target.test.rul, predict(model, data.target.test, target_scale=125))
@@ -67,14 +67,15 @@ results.append({**data.run_info(), "model": "LSTM", **metrics})
 - **Conditions de vol** : les 6 conditions sont les mêmes points physiques dans les 4 jeux
   (FD001/FD003 = condition 0) ; elles sont attribuées par centroïdes fixes, sans k-means.
 - **Normalisation** z-score par condition de vol, ajustée sur les moteurs d'entraînement uniquement.
-- **Capteurs** : les 14 informatifs (s2, s3, s4, s7, s8, s9, s11, s12, s13, s14, s15, s17, s20, s21).
+- **Variables** : toutes les colonnes sont gardées (3 réglages + 21 capteurs = 24 variables),
+  aucun capteur n'est retiré.
   Les capteurs sont nommés `s1`…`s21` (anciennement `m1`…`m21`).
 - **Fenêtres** de 30 cycles, RUL plafonnée à 125 ; test = dernière fenêtre de chaque moteur.
   Les moteurs de test plus courts que la fenêtre (6 dans FD002, 11 dans FD004) sont complétés
   (padding) au lieu d'être supprimés : tous les moteurs de test sont évalués.
 - **Transfert** : découpages par moteur, budget cible en nombre de moteurs (`target_n_train`),
   tirages emboîtés et reproductibles (`fewshot_seed`).
-- **Évaluation** : RMSE, MAE et score NASA, sur la RUL plafonnée (comparable à la littérature)
+- **Évaluation** : RMSE et MAE, sur la RUL plafonnée (comparable à la littérature)
   et non plafonnée ; `run_info()` donne les empreintes de configuration et de données à
   stocker avec chaque résultat.
 

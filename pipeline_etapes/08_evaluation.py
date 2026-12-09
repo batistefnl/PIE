@@ -1,13 +1,10 @@
-"""Étape 8 - Évaluation : RMSE, MAE et score NASA, et plancher de référence.
+"""Étape 8 - Évaluation : RMSE et MAE, et plancher de référence.
 
 Les prédictions sont faites sur la dernière fenêtre de chaque moteur de test, en cycles.
 `evaluate` compare à deux références :
 
 - la RUL réelle plafonnée à 125 (`*_capped`), comme la plupart des publications ;
 - la RUL réelle non plafonnée (`*_raw`).
-
-Le score NASA pénalise plus les prédictions en retard que celles en avance ; c'est une
-somme sur les moteurs, donc `nasa_*_mean` sert à comparer des jeux de tailles différentes.
 
 Le script calcule le plancher que tout modèle doit battre : prédire une RUL constante
 (la cible d'entraînement moyenne de la source, ou celle des moteurs cibles du budget),
@@ -40,7 +37,7 @@ def main() -> None:
 
     resultats = pd.DataFrame(resultats)
     resultats["budget"] = resultats["n_target_engines"]
-    table = (resultats.groupby(["bras", "budget"])[["rmse_capped", "nasa_capped_mean", "rmse_raw"]]
+    table = (resultats.groupby(["bras", "budget"])[["rmse_capped", "mae_capped", "rmse_raw"]]
              .agg(["mean", "std"]).round(1))
     _commun.afficher(table)
     print("\nChaque ligne de résultats contient aussi :",

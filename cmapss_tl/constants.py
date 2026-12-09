@@ -40,20 +40,13 @@ SENSOR_DESCRIPTIONS: dict[str, str] = {
     "s21": "W32 - débit de refroidissement turbine BP",
 }
 
-# Les 14 capteurs qui varient de façon continue à condition de vol fixée, dans les quatre
-# jeux. À condition fixée, s1, s5, s18 et s19 sont constants, et s6, s10 et s16 ne prennent
-# qu'une poignée de valeurs discrètes (17 au plus, s6 dans FD003) : ils portent peu
-# d'information exploitable sur la dégradation. C'est le jeu de variables utilisé par la
-# plupart des travaux sur C-MAPSS (p. ex. Li et al., 2018 ; Zheng et al., 2017).
-SENSORS_14: list[str] = [
-    "s2", "s3", "s4", "s7", "s8", "s9", "s11",
-    "s12", "s13", "s14", "s15", "s17", "s20", "s21",
-]
-
+# Le projet garde tous les capteurs : aucune sélection n'est faite. "all24" (défaut) prend
+# les 3 réglages et les 21 capteurs ; "sensors21" les 21 capteurs seuls. À condition de vol
+# fixée, s1, s5, s18 et s19 sont constants (et valent donc 0 après normalisation), et s6,
+# s10 et s16 ne prennent qu'une poignée de valeurs discrètes.
 FEATURE_SETS: dict[str, list[str]] = {
-    "sensors14": SENSORS_14,
-    "sensors21": SENSOR_COLS,
     "all24": SETTING_COLS + SENSOR_COLS,
+    "sensors21": SENSOR_COLS,
 }
 
 # Les six conditions de vol simulées : (altitude [kft], nombre de Mach, angle de manette
