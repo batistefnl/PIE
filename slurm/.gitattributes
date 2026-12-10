@@ -1,0 +1,4 @@
+# Les scripts et le TSV doivent rester en LF pour s'exécuter sur le cluster Linux.
+*.sh text eol=lf
+*.tsv text eol=lf
+*.md text eol=lf
