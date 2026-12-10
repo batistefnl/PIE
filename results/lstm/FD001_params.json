@@ -1,0 +1,9 @@
+{
+ "hidden_size": 32,
+ "n_layers": 3,
+ "bidirectional": true,
+ "dropout": 0.391209407318471,
+ "lr": 0.0020856824719212015,
+ "weight_decay": 0.0003603852387684786,
+ "batch_size": 128
+}
