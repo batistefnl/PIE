@@ -1,28 +1,41 @@
-"""Socle commun des scripts de modèles du benchmark (lstm.py, mlp.py).
+"""TCN pour prédire la RUL sur C-MAPSS, branché sur la pipeline commune (cmapss_tl).
 
-Tous les modèles y suivent le même protocole, celui de modeles/transformer.py, pour que
-leurs écarts ne viennent que de l'architecture :
+Version script du notebook notebooks/4_deep_learning/tcn.ipynb. Les données viennent de
+`build_transfer_data` ; entraînement, recherche d'hyperparamètres et évaluation sont ceux
+des autres scripts de modeles/ (même boucle, même successive halving, mêmes graines),
+pour que les modèles ne diffèrent que par leur architecture.
 
-* données : `build_transfer_data` (mêmes moteurs, même normalisation, mêmes fenêtres) ;
-* entraînement : cible RUL plafonnée / 125, perte MSE, AdamW, poids de la meilleure époque
-  de validation, arrêt après ``--patience`` époques sans progrès ;
-* hyperparamètres : réglages par défaut, ou successive halving sur la validation source
-  (réglages par défaut + 8 tirages dans l'espace du modèle, 3 -> 9 -> 27 époques) ;
-* évaluation : plusieurs graines, RMSE et MAE sur le test (`cmapss_tl.evaluate`) ; avec
-  ``--cible``, les bras « sans adaptation », « fine-tuning » et « cible seule ».
+Différences avec le notebook, imposées par ce protocole commun :
+* 24 variables (3 réglages + 21 capteurs) normalisées par condition de vol, au lieu des
+  14 capteurs retenus à la main ; validation sur 20 moteurs tirés avec la graine 42, au
+  lieu des moteurs 81 à 100 ;
+* successive halving au lieu d'Optuna, dans le même espace de recherche ; une configuration
+  dont le champ réceptif est inférieur à la fenêtre est tirée de nouveau au lieu d'être
+  élaguée ;
+* premier entraînement en AdamW avec un weight_decay nul (équivalent à l'Adam du notebook) ;
+* 30 époques au plus et patience de 7 pour l'entraînement final (50 et 10 dans le premier
+  entraînement du notebook) ;
+* prédictions évaluées telles quelles, sans écrêtage à [0, 125] ;
+* RMSE et MAE de la pipeline ; le RMSE sur RUL <= 50 est calculé par benchmark.py à partir
+  des prédictions, le score NASA n'est plus calculé.
 
-Un script de modèle décrit son réseau, ses réglages par défaut et son espace de recherche
-dans une :class:`SpecModele`, puis appelle :func:`executer`.
+Déroulé :
+1. construire les données (jeu source, et jeu cible si --cible est donné) ;
+2. hyperparamètres : réglages par défaut, --recherche pour un successive halving sur la
+   validation source (9 configurations, 3 -> 9 -> 27 époques), ou --params ;
+3. entraîner sur la source avec plusieurs graines, évaluer sur le test source ;
+4. avec --cible : sans adaptation, fine-tuning et « cible seule », comme le Transformer.
 
-Sorties, dans sorties/ (non versionné), nommées ``<modele>_<scenario>`` :
+Sorties, dans results/tcn/ (lues par benchmark.py) :
+* <scenario>_resultats.csv : une ligne par graine et par bras ;
+* <scenario>_predictions.csv : la RUL prédite pour chaque moteur de test ;
+* avec --recherche : <source>_recherche.csv et <source>_params.json.
 
-* ``.csv`` : une ligne par graine et par bras, avec les colonnes de transformer.py plus
-  ``n_parametres`` et ``duree_s`` ;
-* ``_predictions.csv`` : la RUL prédite pour chaque moteur de test, pour comparer les
-  modèles moteur par moteur ;
-* ``_config.json`` : arguments, hyperparamètres, configuration de la pipeline, moteurs de
-  chaque jeu, versions des bibliothèques et matériel ;
-* avec ``--recherche`` : ``<modele>_<source>_recherche.csv`` et ``<modele>_<source>_params.json``.
+Exemples, depuis la racine du dépôt :
+    python modeles/tcn.py
+    python modeles/tcn.py --recherche
+    python modeles/tcn.py --source FD001 --cible FD002 --budget 5 --graine-fewshot 0
+    python modeles/tcn.py --cible FD003 --params results/tcn/FD001_params.json
 """
 
 from __future__ import annotations
@@ -31,53 +44,121 @@ import argparse
 import copy
 import json
 import os
-import platform
 import sys
 import time
-from collections.abc import Callable
-from dataclasses import dataclass
-from datetime import datetime
 from pathlib import Path
 
-import numpy as np
-import pandas as pd
-import torch
-from torch import nn
+RACINE = Path(__file__).resolve().parent.parent
+if str(RACINE) not in sys.path:
+    sys.path.insert(0, str(RACINE))
 
-import cmapss_tl
-from cmapss_tl import (
+# Sous Windows, une sortie redirigée est encodée en cp1252 par défaut : on force l'UTF-8.
+for _flux in (sys.stdout, sys.stderr):
+    if hasattr(_flux, "reconfigure"):
+        _flux.reconfigure(encoding="utf-8")
+
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import torch  # noqa: E402
+from torch import nn  # noqa: E402
+
+from cmapss_tl import (  # noqa: E402
     SUBSETS, DomainData, PipelineConfig, TransferData, WindowSet, build_transfer_data, evaluate, rmse,
 )
-from cmapss_tl.torch_utils import make_loader, predict, seed_everything
+from cmapss_tl.torch_utils import make_loader, predict, seed_everything  # noqa: E402
 
-RACINE = Path(__file__).resolve().parent.parent
+NOM = "TCN"
+DOSSIER = RACINE / "results" / "tcn"
+
+# Réglages du premier entraînement du notebook.
+PARAMS_DEFAUT = {"channels": 32, "n_blocks": 4, "kernel_size": 3, "dropout": 0.1,
+                 "lr": 5e-4, "weight_decay": 0.0, "batch_size": 256}
+
 DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
 
-@dataclass(frozen=True)
-class SpecModele:
-    """Ce qu'un script de modèle fournit au socle commun.
+# --------------------------------------------------------------------------------------
+# Modèle
+# --------------------------------------------------------------------------------------
 
-    ``nom`` est écrit dans la colonne ``modele`` des résultats ; ``prefixe`` commence le nom
-    des fichiers de sortie. ``construire(n_features, window, params)`` renvoie un réseau qui
-    prend des fenêtres ``(B, window, n_features)`` et renvoie ``(B,)``, la RUL divisée par le
-    plafond. ``tirer_params(rng)`` tire une configuration dans l'espace de recherche, avec
-    les mêmes clés que ``params_defaut``.
-    """
-
-    nom: str
-    prefixe: str
-    construire: Callable[[int, int, dict], nn.Module]
-    params_defaut: dict
-    tirer_params: Callable[[np.random.Generator], dict]
-
-    def nouveau_modele(self, data: TransferData, params: dict, graine: int) -> nn.Module:
-        torch.manual_seed(graine)
-        return self.construire(data.n_features, data.window, params)
+def champ_receptif(n_blocks: int, kernel_size: int) -> int:
+    """Nombre de cycles vus par la sortie du dernier cycle (deux convolutions par bloc,
+    dilatation 1, 2, 4, ...)."""
+    return 1 + 2 * (kernel_size - 1) * (2 ** n_blocks - 1)
 
 
-def nombre_parametres(modele: nn.Module) -> int:
-    return sum(p.numel() for p in modele.parameters() if p.requires_grad)
+class Chomp1d(nn.Module):
+    """Retire le remplissage ajouté à droite, pour que la convolution reste causale."""
+
+    def __init__(self, chomp: int):
+        super().__init__()
+        self.chomp = chomp
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return x[:, :, :-self.chomp]
+
+
+class TemporalBlock(nn.Module):
+    """Deux convolutions causales dilatées et une connexion résiduelle (convolution 1x1
+    quand le nombre de canaux change)."""
+
+    def __init__(self, c_in: int, c_out: int, kernel_size: int, dilation: int, dropout: float):
+        super().__init__()
+        pad = (kernel_size - 1) * dilation
+        self.net = nn.Sequential(
+            nn.Conv1d(c_in, c_out, kernel_size, padding=pad, dilation=dilation), Chomp1d(pad),
+            nn.ReLU(), nn.Dropout(dropout),
+            nn.Conv1d(c_out, c_out, kernel_size, padding=pad, dilation=dilation), Chomp1d(pad),
+            nn.ReLU(), nn.Dropout(dropout),
+        )
+        self.downsample = nn.Conv1d(c_in, c_out, 1) if c_in != c_out else nn.Identity()
+        self.relu = nn.ReLU()
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.relu(self.net(x) + self.downsample(x))
+
+
+class RULTCN(nn.Module):
+    """TCN : blocs causaux dilatés (dilatation 1, 2, 4, ...), puis une couche linéaire sur
+    la sortie du dernier cycle de la fenêtre, qui donne la RUL."""
+
+    def __init__(self, n_features: int, channels: int = 32, n_blocks: int = 4,
+                 kernel_size: int = 3, dropout: float = 0.1):
+        super().__init__()
+        couches, c_in = [], n_features
+        for i in range(n_blocks):
+            couches.append(TemporalBlock(c_in, channels, kernel_size, dilation=2 ** i, dropout=dropout))
+            c_in = channels
+        self.tcn = nn.Sequential(*couches)
+        self.head = nn.Linear(channels, 1)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        x = x.transpose(1, 2)                       # Conv1d attend (lot, variables, cycles)
+        h = self.tcn(x)                             # (lot, canaux, cycles)
+        return self.head(h[:, :, -1]).squeeze(-1)   # sortie au dernier cycle
+
+
+def nouveau_modele(data: TransferData, params: dict, graine: int) -> RULTCN:
+    torch.manual_seed(graine)
+    return RULTCN(data.n_features, channels=params["channels"], n_blocks=params["n_blocks"],
+                  kernel_size=params["kernel_size"], dropout=params["dropout"])
+
+
+def tirer_params(rng: np.random.Generator, fenetre: int) -> dict:
+    """Espace de recherche de l'Optuna du notebook. Les architectures dont le champ réceptif
+    est inférieur à la fenêtre ne la voient pas en entier : elles sont tirées de nouveau."""
+    while True:
+        params = {
+            "channels": int(rng.choice([16, 32, 64])),
+            "n_blocks": int(rng.integers(3, 6)),
+            "kernel_size": int(rng.choice([2, 3, 5])),
+            "dropout": float(rng.uniform(0.1, 0.4)),
+            "lr": float(10 ** rng.uniform(-4, np.log10(2e-3))),
+            "weight_decay": float(10 ** rng.uniform(-5, -3)),
+            "batch_size": int(rng.choice([64, 128, 256])),
+        }
+        if champ_receptif(params["n_blocks"], params["kernel_size"]) >= fenetre:
+            return params
 
 
 # --------------------------------------------------------------------------------------
@@ -91,8 +172,9 @@ class Entrainement:
     validation est en cycles, sur la RUL plafonnée. Les poids de la meilleure époque de
     validation sont gardés. Chaque entraînement a son propre état aléatoire (ordre des
     lots, dropout) : on peut en mener plusieurs en alternance, comme dans le successive
-    halving, sans qu'ils s'influencent. ``duree_s`` cumule le temps passé dans
-    :meth:`epoques`, validation comprise.
+    halving, sans qu'ils s'influencent. Un entraînement qui diverge (prédictions non
+    finies) s'arrête en gardant sa meilleure époque. ``duree_s`` cumule le temps
+    d'entraînement, validation comprise.
     """
 
     def __init__(self, model: nn.Module, params: dict, train: WindowSet, val: WindowSet,
@@ -112,10 +194,13 @@ class Entrainement:
         self.meilleur_rmse = float("inf")
         self.meilleurs_poids = None
         self.sans_progres = 0
+        self.diverge = False
         self.duree_s = 0.0
 
     def epoques(self, n: int, patience: int | None = None, verbose: bool = False) -> float:
         """Poursuit l'entraînement pendant ``n`` époques (moins en cas d'arrêt anticipé)."""
+        if self.diverge:
+            return self.meilleur_rmse
         debut = time.perf_counter()
         self._ecrire_etat_aleatoire(self._etat_aleatoire)
         critere = nn.MSELoss()
@@ -129,7 +214,12 @@ class Entrainement:
                 self.optimizer.step()
             self.n_epoques += 1
 
-            rmse_val = rmse(self.val.y, predict(self.model, self.val, target_scale=self.echelle))
+            pred_val = predict(self.model, self.val, target_scale=self.echelle)
+            if not np.isfinite(pred_val).all():
+                self.diverge = True
+                print(f"    époque {self.n_epoques:02d} | divergence (prédictions non finies) : arrêt")
+                break
+            rmse_val = rmse(self.val.y, pred_val)
             if verbose:
                 print(f"    époque {self.n_epoques:02d} | RMSE val : {rmse_val:.2f}")
             if rmse_val < self.meilleur_rmse:
@@ -145,6 +235,8 @@ class Entrainement:
         return self.meilleur_rmse
 
     def meilleur_modele(self) -> nn.Module:
+        if self.meilleurs_poids is None:
+            raise RuntimeError("L'entraînement a divergé dès la première époque : aucun poids à garder.")
         self.model.load_state_dict(self.meilleurs_poids)
         return self.model.eval()
 
@@ -189,44 +281,20 @@ def successive_halving(configs: list[dict], creer, n_min: int = 3, n_max: int = 
         budget = min(budget * eta, n_max)
 
 
-def choisir_params(spec: SpecModele, args: argparse.Namespace, data: TransferData, creer,
-                   sortie: Path) -> dict:
-    """Hyperparamètres de l'expérience : recherche, fichier --params, ou réglages par défaut."""
-    if args.recherche:
-        print(f"\nSuccessive halving sur la validation {data.source.name}")
-        rng = np.random.default_rng(42)
-        configs = [dict(spec.params_defaut)] + [spec.tirer_params(rng) for _ in range(8)]
-        debut = time.time()
-        params, historique = successive_halving(configs, lambda p: creer(p, data.source, args.graines[0]))
-        print(f"  durée : {(time.time() - debut) / 60:.1f} min")
-        historique.to_csv(sortie / f"{spec.prefixe}_{args.source}_recherche.csv", index=False)
-        fichier = sortie / f"{spec.prefixe}_{args.source}_params.json"
-        fichier.write_text(json.dumps(params, indent=1), encoding="utf-8")
-        print(f"  écrit : {fichier}")
-        return params
-    if args.params:
-        params = json.loads(Path(args.params).read_text(encoding="utf-8"))
-        ecarts = sorted(set(params) ^ set(spec.params_defaut))
-        if ecarts:
-            sys.exit(f"{args.params} : hyperparamètres manquants ou inconnus pour le {spec.nom} : {ecarts}")
-        return params
-    return dict(spec.params_defaut)
-
-
 # --------------------------------------------------------------------------------------
-# Évaluation et sorties
+# Expérience
 # --------------------------------------------------------------------------------------
 
-def evaluer(spec: SpecModele, data: TransferData, bras: str, domaine: DomainData, graine: int,
-            params: dict, modele: nn.Module, entrainement: Entrainement) -> tuple[dict, pd.DataFrame]:
+def evaluer(data: TransferData, bras: str, domaine: DomainData, graine: int, params: dict,
+            modele: nn.Module, entrainement: Entrainement) -> tuple[dict, pd.DataFrame]:
     """Une ligne de résultats (identifiants de la pipeline, réglages, coût et métriques du
-    test) et la prédiction de chaque moteur de test."""
+    test) et la RUL prédite pour chaque moteur de test."""
     cap = data.config.rul_cap
     test = domaine.test
     pred = predict(modele, test, target_scale=cap)
     ligne = {
         **data.run_info(),
-        "modele": spec.nom,
+        "modele": NOM,
         "bras": bras,
         "evalue_sur": domaine.name,
         "graine": graine,
@@ -234,53 +302,18 @@ def evaluer(spec: SpecModele, data: TransferData, bras: str, domaine: DomainData
         "rmse_val": rmse(domaine.val.y, predict(modele, domaine.val, target_scale=cap)),
         "epoques": entrainement.n_epoques,
         "meilleure_epoque": entrainement.meilleure_epoque,
-        "n_parametres": nombre_parametres(modele),
+        "n_parametres": sum(p.numel() for p in modele.parameters() if p.requires_grad),
         "duree_s": round(entrainement.duree_s, 1),
+        "calcul": f"{DEVICE} ({torch.get_num_threads()} threads)",
         **{f"hp_{k}": v for k, v in params.items()},
         **evaluate(test.rul, pred, cap),
     }
     predictions = pd.DataFrame({
-        "modele": spec.nom,
-        "scenario": data.scenario,
-        "bras": bras,
-        "evalue_sur": domaine.name,
-        "graine": graine,
-        "moteur": test.unit,
-        "dernier_cycle": test.end_cycle,
-        "rul_reelle": test.rul,
-        "rul_predite": pred,
+        "modele": NOM, "scenario": data.scenario, "bras": bras, "evalue_sur": domaine.name, "graine": graine,
+        "moteur": test.unit, "dernier_cycle": test.end_cycle, "rul_reelle": test.rul, "rul_predite": pred,
     })
     return ligne, predictions
 
-
-def decrire_execution(spec: SpecModele, args: argparse.Namespace, data: TransferData, params: dict) -> dict:
-    """Tout ce qu'il faut pour refaire l'expérience ou la décrire dans un article."""
-    return {
-        "modele": spec.nom,
-        "date": datetime.now().isoformat(timespec="seconds"),
-        "arguments": vars(args),
-        "hyperparametres": params,
-        "pipeline": data.config.to_dict(),
-        "run_info": data.run_info(),
-        "moteurs": data.split_units(),
-        "versions": {
-            "python": platform.python_version(),
-            "torch": torch.__version__,
-            "numpy": np.__version__,
-            "pandas": pd.__version__,
-            "cmapss_tl": cmapss_tl.__version__,
-        },
-        "calcul": {
-            "device": str(DEVICE),
-            "threads": torch.get_num_threads(),
-            "plateforme": platform.platform(),
-        },
-    }
-
-
-# --------------------------------------------------------------------------------------
-# Ligne de commande et expérience
-# --------------------------------------------------------------------------------------
 
 def lire_budget(texte: str) -> int | float | None:
     """'5' -> 5 moteurs, '0.1' -> 10 % du réservoir, 'tout' -> tout le réservoir."""
@@ -289,8 +322,8 @@ def lire_budget(texte: str) -> int | float | None:
     return float(texte) if "." in texte else int(texte)
 
 
-def lire_arguments(spec: SpecModele, argv: list[str] | None = None) -> argparse.Namespace:
-    p = argparse.ArgumentParser(description=f"{spec.nom} RUL sur C-MAPSS, données de la pipeline cmapss_tl.")
+def lire_arguments() -> argparse.Namespace:
+    p = argparse.ArgumentParser(description=f"{NOM} RUL sur C-MAPSS, données de la pipeline cmapss_tl.")
     p.add_argument("--source", default="FD001", choices=SUBSETS, help="jeu d'entraînement (défaut : FD001)")
     p.add_argument("--cible", default=None, choices=SUBSETS, help="jeu de transfert (défaut : aucun)")
     p.add_argument("--budget", default="5", type=lire_budget,
@@ -310,27 +343,20 @@ def lire_arguments(spec: SpecModele, argv: list[str] | None = None) -> argparse.
     p.add_argument("--lr-fine-tuning", default=1e-4, type=float, help="taux d'apprentissage du fine-tuning")
     p.add_argument("--threads", default=None, type=int,
                    help="threads CPU (défaut : un par cœur physique, le plus rapide sur CPU)")
-    p.add_argument("--sortie", default=str(RACINE / "sorties"), help="dossier des résultats")
+    p.add_argument("--sortie", default=str(DOSSIER), help=f"dossier des résultats (défaut : results/{DOSSIER.name})")
     p.add_argument("--verbose", action="store_true", help="afficher le RMSE de validation à chaque époque")
-    args = p.parse_args(argv)
+    args = p.parse_args()
     if args.recherche and args.params:
         p.error("--recherche et --params sont incompatibles.")
     return args
 
 
-def executer(spec: SpecModele, argv: list[str] | None = None) -> pd.DataFrame:
-    """Lance l'expérience décrite par la ligne de commande (ou ``argv``), écrit ses sorties
-    dans le dossier ``--sortie`` et renvoie le tableau des résultats."""
-    # Sous Windows, une sortie redirigée est encodée en cp1252 par défaut : on force l'UTF-8.
-    for flux in (sys.stdout, sys.stderr):
-        if hasattr(flux, "reconfigure"):
-            flux.reconfigure(encoding="utf-8")
-
-    args = lire_arguments(spec, argv)
+def main() -> None:
+    args = lire_arguments()
     seed_everything(args.graines[0])
     if DEVICE.type == "cpu":
         torch.set_num_threads(args.threads or max(1, (os.cpu_count() or 2) // 2))
-    print(f"{spec.nom} | calcul : {DEVICE} ({torch.get_num_threads()} threads)")
+    print(f"{NOM} | calcul : {DEVICE} ({torch.get_num_threads()} threads)")
 
     # 1. Données : la pipeline commune
     config = PipelineConfig(
@@ -342,19 +368,36 @@ def executer(spec: SpecModele, argv: list[str] | None = None) -> pd.DataFrame:
     cap = config.rul_cap
     print(data.summary().to_string(index=False))
 
-    nom = data.scenario.replace("->", "-")
+    scenario = data.scenario.replace("->", "-")
     if args.cible:
-        nom += f"_n{data.run_info()['n_target_engines']}_s{args.graine_fewshot}"
+        scenario += f"_n{data.run_info()['n_target_engines']}_s{args.graine_fewshot}"
     sortie = Path(args.sortie)
     sortie.mkdir(parents=True, exist_ok=True)
 
     def creer(params: dict, domaine: DomainData, graine: int) -> Entrainement:
-        return Entrainement(spec.nouveau_modele(data, params, graine), params, domaine.train, domaine.val,
-                            cap, graine)
+        return Entrainement(nouveau_modele(data, params, graine), params, domaine.train, domaine.val, cap, graine)
 
     # 2. Hyperparamètres
-    params = choisir_params(spec, args, data, creer, sortie)
-    print(f"\nHyperparamètres : {params}")
+    if args.recherche:
+        print(f"\nSuccessive halving sur la validation {data.source.name}")
+        rng = np.random.default_rng(42)
+        configs = [dict(PARAMS_DEFAUT)] + [tirer_params(rng, args.fenetre) for _ in range(8)]
+        debut = time.time()
+        params, historique = successive_halving(configs, lambda p: creer(p, data.source, args.graines[0]))
+        print(f"  durée : {(time.time() - debut) / 60:.1f} min")
+        historique.to_csv(sortie / f"{args.source}_recherche.csv", index=False)
+        fichier = sortie / f"{args.source}_params.json"
+        fichier.write_text(json.dumps(params, indent=1), encoding="utf-8")
+        print(f"  écrit : {fichier}")
+    elif args.params:
+        params = json.loads(Path(args.params).read_text(encoding="utf-8"))
+        ecarts = sorted(set(params) ^ set(PARAMS_DEFAUT))
+        if ecarts:
+            sys.exit(f"{args.params} : hyperparamètres manquants ou inconnus pour le {NOM} : {ecarts}")
+    else:
+        params = dict(PARAMS_DEFAUT)
+    print(f"\nHyperparamètres : {params} (champ réceptif : "
+          f"{champ_receptif(params['n_blocks'], params['kernel_size'])} cycles)")
 
     # 3-4. Entraînement source, puis transfert
     lignes, predictions = [], []
@@ -365,20 +408,19 @@ def executer(spec: SpecModele, argv: list[str] | None = None) -> pd.DataFrame:
         e = creer(params, src, graine)
         e.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
         modele_source = e.meilleur_modele()
-        evaluations = [evaluer(spec, data, "source", src, graine, params, modele_source, e)]
+        evaluations = [evaluer(data, "source", src, graine, params, modele_source, e)]
 
         if tgt is not None:
-            evaluations.append(evaluer(spec, data, "sans adaptation", tgt, graine, params, modele_source, e))
+            evaluations.append(evaluer(data, "sans adaptation", tgt, graine, params, modele_source, e))
             if tgt.train is not None:
                 ft = Entrainement(copy.deepcopy(modele_source), params, tgt.train, tgt.val, cap, graine,
                                   lr=args.lr_fine_tuning)
                 ft.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
-                evaluations.append(evaluer(spec, data, "fine-tuning", tgt, graine, params,
-                                           ft.meilleur_modele(), ft))
+                evaluations.append(evaluer(data, "fine-tuning", tgt, graine, params, ft.meilleur_modele(), ft))
 
                 seule = creer(params, tgt, graine)
                 seule.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
-                evaluations.append(evaluer(spec, data, "cible seule", tgt, graine, params,
+                evaluations.append(evaluer(data, "cible seule", tgt, graine, params,
                                            seule.meilleur_modele(), seule))
 
         for ligne, preds in evaluations:
@@ -389,21 +431,18 @@ def executer(spec: SpecModele, argv: list[str] | None = None) -> pd.DataFrame:
         print(f"  durée : {time.time() - debut:.0f} s")
 
     resultats = pd.DataFrame(lignes)
-    fichiers = {
-        "résultats": sortie / f"{spec.prefixe}_{nom}.csv",
-        "prédictions": sortie / f"{spec.prefixe}_{nom}_predictions.csv",
-        "configuration": sortie / f"{spec.prefixe}_{nom}_config.json",
-    }
-    resultats.to_csv(fichiers["résultats"], index=False)
-    pd.concat(predictions, ignore_index=True).to_csv(fichiers["prédictions"], index=False)
-    fichiers["configuration"].write_text(
-        json.dumps(decrire_execution(spec, args, data, params), indent=1, ensure_ascii=False), encoding="utf-8")
+    fichier_resultats = sortie / f"{scenario}_resultats.csv"
+    fichier_predictions = sortie / f"{scenario}_predictions.csv"
+    resultats.to_csv(fichier_resultats, index=False)
+    pd.concat(predictions, ignore_index=True).to_csv(fichier_predictions, index=False)
 
-    print(f"\nRésumé {spec.nom} sur {len(args.graines)} graine(s), RUL plafonnée à {cap:g} sauf colonnes *_raw")
+    print(f"\nRésumé {NOM} sur {len(args.graines)} graine(s), RUL plafonnée à {cap:g} sauf colonnes *_raw")
     table = (resultats.groupby(["bras", "evalue_sur"], sort=False)[["rmse_capped", "mae_capped", "rmse_raw"]]
              .agg(["mean", "std"]).round(2))
     print(table.to_string())
     print(f"Paramètres entraînables : {int(resultats['n_parametres'].iloc[0]):,}")
-    for quoi, fichier in fichiers.items():
-        print(f"Écrit ({quoi}) : {fichier}")
-    return resultats
+    print(f"\nÉcrit : {fichier_resultats}\n        {fichier_predictions}")
+
+
+if __name__ == "__main__":
+    main()
