@@ -17,7 +17,9 @@ Les dossiers de notebooks sont numérotés dans l'ordre de lecture.
 ```
 cmapss_tl/                                  Pipeline de données commune (package Python testé, voir plus bas)
 pipeline_etapes/                            Même pipeline en scripts Python, une étape par fichier (01_… à 08_…)
-modeles/                                    Modèles en scripts Python branchés sur la pipeline (transformer, LSTM, MLP)
+modeles/                                    Un script par modèle (Transformer, LSTM, MLP, TCN, XGBoost), branché sur la pipeline
+benchmark.py                                Compare les modèles à partir de leurs résultats
+results/                                    Résultats : un sous-dossier par modèle, et benchmark/
 tests/                                      Tests de la pipeline (pytest)
 data/                                       Dataset NASA C-MAPSS (voir plus bas)
 ├── readme.txt                              Description officielle des données
@@ -78,35 +80,44 @@ results.append({**data.run_info(), "model": "LSTM", **metrics})
 
 Tests : `pip install pytest` puis `pytest` à la racine du dépôt.
 
-## Modèles en scripts : `modeles/`
+## Modèles en scripts : `modeles/` et benchmark
 
-Versions Python des notebooks de modèles, qui chargent leurs données avec `build_transfer_data`.
-[`modeles/transformer.py`](modeles/transformer.py) entraîne le Transformer sur la source avec
-plusieurs graines et, si une cible est donnée, l'évalue sans adaptation, après fine-tuning sur
-les moteurs du budget, et le compare à un modèle entraîné sur ces seuls moteurs :
+Un script autonome par modèle, qui charge ses données avec `build_transfer_data` :
+[`transformer.py`](modeles/transformer.py), [`lstm.py`](modeles/lstm.py), [`mlp.py`](modeles/mlp.py),
+[`tcn.py`](modeles/tcn.py) et [`xgb.py`](modeles/xgb.py). Chacun entraîne son modèle sur la source
+avec 3 graines (1, 2, 3) et l'évalue sur le test source ; si une cible est donnée (`--cible`), il
+l'évalue aussi sans adaptation, après fine-tuning sur les moteurs du budget, et le compare à un
+modèle entraîné sur ces seuls moteurs. Les quatre réseaux suivent le même protocole (AdamW, arrêt
+anticipé sur la validation, 30 époques au plus, patience de 7) : ils ne diffèrent que par leur
+architecture.
+
+`--recherche` choisit les hyperparamètres par *successive halving* sur la validation source : pour
+les réseaux, 9 configurations entraînées 3 époques, les 3 meilleures poursuivies jusqu'à 9, la
+meilleure jusqu'à 27 ; pour XGBoost, 27 candidats entraînés avec 100, puis 300, puis 1500 arbres.
+
+Chaque script écrit ses résultats dans `results/<modele>/` :
+
+- `FD001_resultats.csv` : une ligne par graine et par bras (`run_info()`, hyperparamètres `hp_*`,
+  nombre de paramètres ou d'arbres, durée, RMSE et MAE de test) ;
+- `FD001_predictions.csv` : la RUL prédite pour chaque moteur de test ;
+- avec `--recherche` : `FD001_params.json` (à réutiliser avec `--params`) et, pour les réseaux,
+  `FD001_recherche.csv`.
+
+Avec une cible, les fichiers portent le nom du scénario, par exemple `FD001-FD002_n5_s0_resultats.csv`.
+
+[`benchmark.py`](benchmark.py) relit ces fichiers et compare les modèles. Il vérifie que tous ont vu
+les mêmes données (même `config_hash`, mêmes moteurs de test), résume chaque modèle sur ses graines
+(RMSE, MAE, RMSE des moteurs proches de la panne, biais, taille, durée) et compare chaque modèle au
+meilleur par un bootstrap apparié sur les moteurs de test. Il écrit tableaux et figures dans
+`results/benchmark/` :
 
 ```bash
-python modeles/transformer.py                                   # FD001, réglages par défaut
-python modeles/transformer.py --recherche                       # + recherche d'hyperparamètres
-python modeles/transformer.py --cible FD002 --budget 5 --params sorties/transformer_FD001_params.json
-```
-
-La recherche d'hyperparamètres est un *successive halving* (9 configurations entraînées 3 époques,
-les 3 meilleures poursuivies jusqu'à 9, la meilleure jusqu'à 27) : quelques minutes sur un CPU
-de portable, là où Optuna prenait plus d'une heure. Les résultats (une ligne par graine et par
-bras, avec `run_info()`) et les hyperparamètres retenus sont écrits dans `sorties/`.
-
-[`modeles/lstm.py`](modeles/lstm.py) et [`modeles/mlp.py`](modeles/mlp.py) ont la même ligne de
-commande et suivent le même protocole. Ils ne définissent que leur réseau, leurs réglages par défaut
-et leur espace de recherche ; entraînement, recherche, évaluation et sorties sont dans
-[`modeles/commun.py`](modeles/commun.py), pour que les modèles ne diffèrent que par leur architecture.
-Pour le benchmark, ils écrivent en plus le nombre de paramètres et la durée d'entraînement (colonnes
-`n_parametres` et `duree_s`), la RUL prédite pour chaque moteur de test (`*_predictions.csv`) et un
-`*_config.json` (arguments, configuration de la pipeline, moteurs de chaque jeu, versions) :
-
-```bash
-python modeles/lstm.py --recherche      # LSTM sur FD001 -> sorties/lstm_FD001*.csv
-python modeles/mlp.py --recherche       # MLP sur FD001  -> sorties/mlp_FD001*.csv
+python modeles/transformer.py --recherche
+python modeles/lstm.py --recherche
+python modeles/mlp.py --recherche
+python modeles/tcn.py --recherche
+python modeles/xgb.py --recherche
+python benchmark.py                     # -> results/benchmark/FD001_benchmark.md, figures .png
 ```
 
 ## Démarche commune (notebooks existants)

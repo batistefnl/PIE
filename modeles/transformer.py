@@ -15,14 +15,17 @@ Déroulé :
    après fine-tuning sur les moteurs cibles du budget, et entraîner un modèle sur ces
    seuls moteurs (« cible seule ») : la référence que le transfert doit battre.
 
-Les résultats (une ligne par graine et par bras, avec data.run_info() de la pipeline)
-sont écrits dans sorties/ (non versionné).
+Sorties, dans results/transformer/ (lues par benchmark.py) :
+* <scenario>_resultats.csv : une ligne par graine et par bras, avec data.run_info() de la
+  pipeline, les hyperparamètres, la taille du modèle, la durée et les métriques du test ;
+* <scenario>_predictions.csv : la RUL prédite pour chaque moteur de test ;
+* avec --recherche : <source>_recherche.csv et <source>_params.json.
 
 Exemples, depuis la racine du dépôt :
     python modeles/transformer.py
     python modeles/transformer.py --recherche
     python modeles/transformer.py --source FD001 --cible FD002 --budget 5 --graine-fewshot 0
-    python modeles/transformer.py --cible FD003 --params sorties/transformer_FD001_params.json
+    python modeles/transformer.py --cible FD003 --params results/transformer/FD001_params.json
 """
 
 from __future__ import annotations
@@ -53,6 +56,9 @@ from cmapss_tl import (  # noqa: E402
     SUBSETS, DomainData, PipelineConfig, TransferData, WindowSet, build_transfer_data, evaluate, rmse,
 )
 from cmapss_tl.torch_utils import make_loader, predict, seed_everything  # noqa: E402
+
+NOM = "Transformer"
+DOSSIER = RACINE / "results" / "transformer"
 
 # Réglages du premier entraînement du notebook (AdamW sans weight decay = Adam).
 PARAMS_DEFAUT = {"d_model": 64, "n_layers": 2, "n_heads": 4, "dropout": 0.1,
@@ -92,6 +98,20 @@ def nouveau_modele(data: TransferData, params: dict, graine: int) -> RULTransfor
                           n_layers=params["n_layers"], dropout=params["dropout"])
 
 
+def tirer_params(rng: np.random.Generator) -> dict:
+    """Espace de recherche de l'ancien Optuna, sans d_model=128 (3 fois plus lent par époque
+    sur CPU) ni batch_size=64 (beaucoup de petits lots, mal adaptés au CPU)."""
+    return {
+        "d_model": int(rng.choice([32, 64])),
+        "n_layers": int(rng.integers(1, 4)),
+        "n_heads": int(rng.choice([2, 4])),
+        "dropout": float(rng.uniform(0.1, 0.4)),
+        "lr": float(10 ** rng.uniform(-4, -3)),
+        "weight_decay": float(10 ** rng.uniform(-5, -3)),
+        "batch_size": int(rng.choice([128, 256, 512])),
+    }
+
+
 # --------------------------------------------------------------------------------------
 # Entraînement
 # --------------------------------------------------------------------------------------
@@ -103,7 +123,9 @@ class Entrainement:
     validation est en cycles, sur la RUL plafonnée. Les poids de la meilleure époque de
     validation sont gardés. Chaque entraînement a son propre état aléatoire (ordre des
     lots, dropout) : on peut en mener plusieurs en alternance, comme dans le successive
-    halving, sans qu'ils s'influencent.
+    halving, sans qu'ils s'influencent. Un entraînement qui diverge (prédictions non
+    finies) s'arrête en gardant sa meilleure époque. ``duree_s`` cumule le temps
+    d'entraînement, validation comprise.
     """
 
     def __init__(self, model: nn.Module, params: dict, train: WindowSet, val: WindowSet,
@@ -123,9 +145,14 @@ class Entrainement:
         self.meilleur_rmse = float("inf")
         self.meilleurs_poids = None
         self.sans_progres = 0
+        self.diverge = False
+        self.duree_s = 0.0
 
     def epoques(self, n: int, patience: int | None = None, verbose: bool = False) -> float:
         """Poursuit l'entraînement pendant ``n`` époques (moins en cas d'arrêt anticipé)."""
+        if self.diverge:
+            return self.meilleur_rmse
+        debut = time.perf_counter()
         self._ecrire_etat_aleatoire(self._etat_aleatoire)
         critere = nn.MSELoss()
         for _ in range(n):
@@ -138,7 +165,12 @@ class Entrainement:
                 self.optimizer.step()
             self.n_epoques += 1
 
-            rmse_val = rmse(self.val.y, predict(self.model, self.val, target_scale=self.echelle))
+            pred_val = predict(self.model, self.val, target_scale=self.echelle)
+            if not np.isfinite(pred_val).all():
+                self.diverge = True
+                print(f"    époque {self.n_epoques:02d} | divergence (prédictions non finies) : arrêt")
+                break
+            rmse_val = rmse(self.val.y, pred_val)
             if verbose:
                 print(f"    époque {self.n_epoques:02d} | RMSE val : {rmse_val:.2f}")
             if rmse_val < self.meilleur_rmse:
@@ -150,9 +182,12 @@ class Entrainement:
             if patience is not None and self.sans_progres >= patience:
                 break
         self._etat_aleatoire = self._lire_etat_aleatoire()
+        self.duree_s += time.perf_counter() - debut
         return self.meilleur_rmse
 
     def meilleur_modele(self) -> nn.Module:
+        if self.meilleurs_poids is None:
+            raise RuntimeError("L'entraînement a divergé dès la première époque : aucun poids à garder.")
         self.model.load_state_dict(self.meilleurs_poids)
         return self.model.eval()
 
@@ -170,20 +205,6 @@ class Entrainement:
 # --------------------------------------------------------------------------------------
 # Recherche d'hyperparamètres : successive halving
 # --------------------------------------------------------------------------------------
-
-def tirer_params(rng: np.random.Generator) -> dict:
-    """Espace de recherche de l'ancien Optuna, sans d_model=128 (3 fois plus lent par époque
-    sur CPU) ni batch_size=64 (beaucoup de petits lots, mal adaptés au CPU)."""
-    return {
-        "d_model": int(rng.choice([32, 64])),
-        "n_layers": int(rng.integers(1, 4)),
-        "n_heads": int(rng.choice([2, 4])),
-        "dropout": float(rng.uniform(0.1, 0.4)),
-        "lr": float(10 ** rng.uniform(-4, -3)),
-        "weight_decay": float(10 ** rng.uniform(-5, -3)),
-        "batch_size": int(rng.choice([128, 256, 512])),
-    }
-
 
 def successive_halving(configs: list[dict], creer, n_min: int = 3, n_max: int = 27,
                        eta: int = 3) -> tuple[dict, pd.DataFrame]:
@@ -215,24 +236,34 @@ def successive_halving(configs: list[dict], creer, n_min: int = 3, n_max: int = 
 # Expérience
 # --------------------------------------------------------------------------------------
 
-def resultat(data: TransferData, bras: str, domaine: DomainData, graine: int, params: dict,
-             modele: nn.Module, entrainement: Entrainement | None) -> dict:
-    """Une ligne de résultats : identifiants de la pipeline, réglages et métriques du test."""
+def evaluer(data: TransferData, bras: str, domaine: DomainData, graine: int, params: dict,
+            modele: nn.Module, entrainement: Entrainement) -> tuple[dict, pd.DataFrame]:
+    """Une ligne de résultats (identifiants de la pipeline, réglages, coût et métriques du
+    test) et la RUL prédite pour chaque moteur de test."""
     cap = data.config.rul_cap
     test = domaine.test
+    pred = predict(modele, test, target_scale=cap)
     ligne = {
         **data.run_info(),
-        "modele": "Transformer",
+        "modele": NOM,
         "bras": bras,
         "evalue_sur": domaine.name,
         "graine": graine,
         "variables": data.config.features,
         "rmse_val": rmse(domaine.val.y, predict(modele, domaine.val, target_scale=cap)),
-        "epoques": entrainement.n_epoques if entrainement else 0,
-        "meilleure_epoque": entrainement.meilleure_epoque if entrainement else 0,
+        "epoques": entrainement.n_epoques,
+        "meilleure_epoque": entrainement.meilleure_epoque,
+        "n_parametres": sum(p.numel() for p in modele.parameters() if p.requires_grad),
+        "duree_s": round(entrainement.duree_s, 1),
+        "calcul": f"{DEVICE} ({torch.get_num_threads()} threads)",
         **{f"hp_{k}": v for k, v in params.items()},
+        **evaluate(test.rul, pred, cap),
     }
-    return {**ligne, **evaluate(test.rul, predict(modele, test, target_scale=cap), cap)}
+    predictions = pd.DataFrame({
+        "modele": NOM, "scenario": data.scenario, "bras": bras, "evalue_sur": domaine.name, "graine": graine,
+        "moteur": test.unit, "dernier_cycle": test.end_cycle, "rul_reelle": test.rul, "rul_predite": pred,
+    })
+    return ligne, predictions
 
 
 def lire_budget(texte: str) -> int | float | None:
@@ -243,7 +274,7 @@ def lire_budget(texte: str) -> int | float | None:
 
 
 def lire_arguments() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Transformer RUL sur C-MAPSS, données de la pipeline cmapss_tl.")
+    p = argparse.ArgumentParser(description=f"{NOM} RUL sur C-MAPSS, données de la pipeline cmapss_tl.")
     p.add_argument("--source", default="FD001", choices=SUBSETS, help="jeu d'entraînement (défaut : FD001)")
     p.add_argument("--cible", default=None, choices=SUBSETS, help="jeu de transfert (défaut : aucun)")
     p.add_argument("--budget", default="5", type=lire_budget,
@@ -252,7 +283,7 @@ def lire_arguments() -> argparse.Namespace:
     p.add_argument("--stats-cible", default="target", choices=["target", "target_unlabeled", "source"],
                    help="données d'ajustement de la normalisation cible (voir PipelineConfig)")
     p.add_argument("--variables", default="all24", choices=["all24", "sensors21"],
-                   help="all24 = 3 réglages + 21 capteurs, comme le notebook (défaut)")
+                   help="all24 = 3 réglages + 21 capteurs (défaut)")
     p.add_argument("--normalisation", default="condition", choices=["condition", "global", "none"])
     p.add_argument("--fenetre", default=30, type=int, help="cycles par fenêtre (défaut : 30)")
     p.add_argument("--recherche", action="store_true", help="successive halving sur la validation source")
@@ -263,7 +294,7 @@ def lire_arguments() -> argparse.Namespace:
     p.add_argument("--lr-fine-tuning", default=1e-4, type=float, help="taux d'apprentissage du fine-tuning")
     p.add_argument("--threads", default=None, type=int,
                    help="threads CPU (défaut : un par cœur physique, le plus rapide sur CPU)")
-    p.add_argument("--sortie", default=str(RACINE / "sorties"), help="dossier des résultats")
+    p.add_argument("--sortie", default=str(DOSSIER), help=f"dossier des résultats (défaut : results/{DOSSIER.name})")
     p.add_argument("--verbose", action="store_true", help="afficher le RMSE de validation à chaque époque")
     args = p.parse_args()
     if args.recherche and args.params:
@@ -276,7 +307,7 @@ def main() -> None:
     seed_everything(args.graines[0])
     if DEVICE.type == "cpu":
         torch.set_num_threads(args.threads or max(1, (os.cpu_count() or 2) // 2))
-    print(f"Calcul : {DEVICE} ({torch.get_num_threads()} threads)")
+    print(f"{NOM} | calcul : {DEVICE} ({torch.get_num_threads()} threads)")
 
     # 1. Données : la pipeline commune
     config = PipelineConfig(
@@ -288,9 +319,9 @@ def main() -> None:
     cap = config.rul_cap
     print(data.summary().to_string(index=False))
 
-    nom = data.scenario.replace("->", "-")
+    scenario = data.scenario.replace("->", "-")
     if args.cible:
-        nom += f"_n{data.run_info()['n_target_engines']}_s{args.graine_fewshot}"
+        scenario += f"_n{data.run_info()['n_target_engines']}_s{args.graine_fewshot}"
     sortie = Path(args.sortie)
     sortie.mkdir(parents=True, exist_ok=True)
 
@@ -301,22 +332,25 @@ def main() -> None:
     if args.recherche:
         print(f"\nSuccessive halving sur la validation {data.source.name}")
         rng = np.random.default_rng(42)
-        configs = [PARAMS_DEFAUT] + [tirer_params(rng) for _ in range(8)]
+        configs = [dict(PARAMS_DEFAUT)] + [tirer_params(rng) for _ in range(8)]
         debut = time.time()
         params, historique = successive_halving(configs, lambda p: creer(p, data.source, args.graines[0]))
         print(f"  durée : {(time.time() - debut) / 60:.1f} min")
-        historique.to_csv(sortie / f"transformer_{args.source}_recherche.csv", index=False)
-        fichier = sortie / f"transformer_{args.source}_params.json"
+        historique.to_csv(sortie / f"{args.source}_recherche.csv", index=False)
+        fichier = sortie / f"{args.source}_params.json"
         fichier.write_text(json.dumps(params, indent=1), encoding="utf-8")
         print(f"  écrit : {fichier}")
     elif args.params:
         params = json.loads(Path(args.params).read_text(encoding="utf-8"))
+        ecarts = sorted(set(params) ^ set(PARAMS_DEFAUT))
+        if ecarts:
+            sys.exit(f"{args.params} : hyperparamètres manquants ou inconnus pour le {NOM} : {ecarts}")
     else:
         params = dict(PARAMS_DEFAUT)
     print(f"\nHyperparamètres : {params}")
 
     # 3-4. Entraînement source, puis transfert
-    lignes = []
+    lignes, predictions = [], []
     src, tgt = data.source, data.target
     for graine in args.graines:
         debut = time.time()
@@ -324,36 +358,40 @@ def main() -> None:
         e = creer(params, src, graine)
         e.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
         modele_source = e.meilleur_modele()
-        lignes_graine = [resultat(data, "source", src, graine, params, modele_source, e)]
+        evaluations = [evaluer(data, "source", src, graine, params, modele_source, e)]
 
         if tgt is not None:
-            lignes_graine.append(resultat(data, "sans adaptation", tgt, graine, params, modele_source, e))
+            evaluations.append(evaluer(data, "sans adaptation", tgt, graine, params, modele_source, e))
             if tgt.train is not None:
                 ft = Entrainement(copy.deepcopy(modele_source), params, tgt.train, tgt.val, cap, graine,
                                   lr=args.lr_fine_tuning)
                 ft.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
-                lignes_graine.append(resultat(data, "fine-tuning", tgt, graine, params, ft.meilleur_modele(), ft))
+                evaluations.append(evaluer(data, "fine-tuning", tgt, graine, params, ft.meilleur_modele(), ft))
 
                 seule = creer(params, tgt, graine)
                 seule.epoques(args.epoques, patience=args.patience, verbose=args.verbose)
-                lignes_graine.append(resultat(data, "cible seule", tgt, graine, params,
-                                              seule.meilleur_modele(), seule))
+                evaluations.append(evaluer(data, "cible seule", tgt, graine, params,
+                                           seule.meilleur_modele(), seule))
 
-        for ligne in lignes_graine:
+        for ligne, preds in evaluations:
             print(f"  {ligne['bras']:<16} ({ligne['evalue_sur']}) | RMSE test : {ligne['rmse_capped']:6.2f} "
                   f"(non plafonné : {ligne['rmse_raw']:6.2f}) | MAE test : {ligne['mae_capped']:6.2f}")
+            lignes.append(ligne)
+            predictions.append(preds)
         print(f"  durée : {time.time() - debut:.0f} s")
-        lignes += lignes_graine
 
     resultats = pd.DataFrame(lignes)
-    fichier = sortie / f"transformer_{nom}.csv"
-    resultats.to_csv(fichier, index=False)
+    fichier_resultats = sortie / f"{scenario}_resultats.csv"
+    fichier_predictions = sortie / f"{scenario}_predictions.csv"
+    resultats.to_csv(fichier_resultats, index=False)
+    pd.concat(predictions, ignore_index=True).to_csv(fichier_predictions, index=False)
 
-    print(f"\nRésumé sur {len(args.graines)} graine(s), RUL plafonnée à {cap:g} sauf colonnes *_raw")
+    print(f"\nRésumé {NOM} sur {len(args.graines)} graine(s), RUL plafonnée à {cap:g} sauf colonnes *_raw")
     table = (resultats.groupby(["bras", "evalue_sur"], sort=False)[["rmse_capped", "mae_capped", "rmse_raw"]]
              .agg(["mean", "std"]).round(2))
     print(table.to_string())
-    print(f"\nÉcrit : {fichier}")
+    print(f"Paramètres entraînables : {int(resultats['n_parametres'].iloc[0]):,}")
+    print(f"\nÉcrit : {fichier_resultats}\n        {fichier_predictions}")
 
 
 if __name__ == "__main__":
