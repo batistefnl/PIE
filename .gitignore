@@ -23,7 +23,6 @@ desktop.ini
 # Documents : stockés sur le Google Drive, pas dans le dépôt
 *.pdf
 *.docx
-*.pptx
 *.xlsx
 
 # Exports de la pipeline (pipeline_etapes/executer_pipeline.py)
