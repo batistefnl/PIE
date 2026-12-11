@@ -1,0 +1,24 @@
+# Expériences soumises par slurm/submit.sh : une ligne = une tâche du job array.
+#
+# Colonnes séparées par des TABULATIONS (pas par des espaces) :
+#   id         nom unique de l'expérience, et nom de son dossier de résultats
+#              (lettres, chiffres, « . », « _ », « - ») ; benchmark.py affiche le nom du modèle
+#   script     modeles/<script>.py
+#   graines    graines d'entraînement (--graines), exécutées à la suite dans la même tâche :
+#              la recherche d'hyperparamètres est faite une seule fois, puis chaque graine est
+#              entraînée avec ces hyperparamètres et écrite dans le même fichier de résultats
+#   scenario   préfixe des fichiers écrits par le script : la source (FD001) sans --cible,
+#              <source>-<cible>_n<moteurs cibles>_s<graine-fewshot> avec --cible
+#   arguments  options du script, passées telles quelles (« - » si aucune) ; --sortie,
+#              --graines et --threads sont ajoutés par run_model.sh et n'ont pas leur place ici
+#
+# Les tâches démarrent dans l'ordre des lignes : mettre les plus longues en premier.
+id	script	graines	scenario	arguments
+transformer	transformer	1 2 3	FD001	--recherche
+lstm	lstm	1 2 3	FD001	--recherche
+tcn	tcn	1 2 3	FD001	--recherche
+xgb	xgb	1 2 3	FD001	--recherche
+mlp	mlp	1 2 3	FD001	--recherche
+#
+# Exemple de transfert FD001 -> FD002 avec 5 moteurs cibles (hors du benchmark FD001) :
+# lstm_fd002_n5	lstm	1 2 3	FD001-FD002_n5_s0	--cible FD002 --budget 5 --graine-fewshot 0 --recherche

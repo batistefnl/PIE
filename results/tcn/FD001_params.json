@@ -1,0 +1,9 @@
+{
+ "channels": 32,
+ "n_blocks": 5,
+ "kernel_size": 5,
+ "dropout": 0.18649843117907325,
+ "lr": 0.0007725865132793111,
+ "weight_decay": 1.9032900062238594e-05,
+ "batch_size": 128
+}
