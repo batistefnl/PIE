@@ -9,6 +9,8 @@ de turboréacteurs à partir du jeu de données NASA **C-MAPSS**.
 
 > Ce dépôt contient **le code et le dataset**. Les comptes rendus, présentations et documents
 > du projet sont sur le **Google Drive** de l'équipe (`MyDrive/PIE/`).
+> Le contexte et le suivi du projet (avancement, planning, décisions, risques, réunions) sont
+> résumés dans [`suivi_projet/`](suivi_projet/README.md).
 
 ## Organisation
 
