@@ -1,0 +1,251 @@
+{
+  "FD001_tcn.joblib": {
+    "modele": "TCN",
+    "params": {
+      "channels": 32,
+      "n_blocks": 5,
+      "kernel_size": 5,
+      "dropout": 0.18649843117907325,
+      "lr": 0.0007725865132793111,
+      "weight_decay": 1.9032900062238594e-05,
+      "batch_size": 128
+    },
+    "entrainements": {
+      "1": {
+        "epoques": 18,
+        "meilleure_epoque": 11,
+        "duree_s": 190.7233367000008,
+        "n_parametres": 51073,
+        "rmse_val": 14.143244746732677,
+        "calcul": "cpu (2 threads)"
+      },
+      "2": {
+        "epoques": 18,
+        "meilleure_epoque": 11,
+        "duree_s": 180.8913173999972,
+        "n_parametres": 51073,
+        "rmse_val": 13.689056348280241,
+        "calcul": "cpu (2 threads)"
+      },
+      "3": {
+        "epoques": 13,
+        "meilleure_epoque": 6,
+        "duree_s": 97.03330799999821,
+        "n_parametres": 51073,
+        "rmse_val": 14.802979354154147,
+        "calcul": "cpu (2 threads)"
+      }
+    },
+    "versions": {
+      "torch": "2.15.0+cpu",
+      "xgboost": "3.4.1",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "joblib": "1.6.0",
+      "scikit-learn": "1.9.1",
+      "scipy": "1.18.1",
+      "matplotlib": "3.11.2"
+    },
+    "python": "3.12.16",
+    "data_sha256": "60f657fb21dbedd7c4591be45b40697a2e2320b30e473d4c9b4cbd5e2d3910bf",
+    "sha256": "4406467af917bce6a52d553b001a8c71a9b434e42c32231300dbefcb295d4aba"
+  },
+  "FD001_lstm.joblib": {
+    "modele": "LSTM",
+    "params": {
+      "hidden_size": 32,
+      "n_layers": 3,
+      "bidirectional": true,
+      "dropout": 0.391209407318471,
+      "lr": 0.0020856824719212015,
+      "weight_decay": 0.0003603852387684786,
+      "batch_size": 128
+    },
+    "entrainements": {
+      "1": {
+        "epoques": 9,
+        "meilleure_epoque": 2,
+        "duree_s": 76.88435880000179,
+        "n_parametres": 67137,
+        "rmse_val": 12.770309656161016,
+        "calcul": "cpu (2 threads)"
+      },
+      "2": {
+        "epoques": 13,
+        "meilleure_epoque": 6,
+        "duree_s": 112.78375159999996,
+        "n_parametres": 67137,
+        "rmse_val": 13.072068071555229,
+        "calcul": "cpu (2 threads)"
+      },
+      "3": {
+        "epoques": 10,
+        "meilleure_epoque": 3,
+        "duree_s": 109.46191030000045,
+        "n_parametres": 67137,
+        "rmse_val": 13.577333343960762,
+        "calcul": "cpu (2 threads)"
+      }
+    },
+    "versions": {
+      "torch": "2.15.0+cpu",
+      "xgboost": "3.4.1",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "joblib": "1.6.0",
+      "scikit-learn": "1.9.1",
+      "scipy": "1.18.1",
+      "matplotlib": "3.11.2"
+    },
+    "python": "3.12.16",
+    "data_sha256": "60f657fb21dbedd7c4591be45b40697a2e2320b30e473d4c9b4cbd5e2d3910bf",
+    "sha256": "da608ef057df4705708b49f9f721adb5fec91064a59935fcc294654093c4919a"
+  },
+  "FD001_transformer.joblib": {
+    "modele": "Transformer",
+    "params": {
+      "d_model": 64,
+      "n_layers": 1,
+      "n_heads": 2,
+      "dropout": 0.24271147786778016,
+      "lr": 0.00016862010253433077,
+      "weight_decay": 0.00021858884200540862,
+      "batch_size": 128
+    },
+    "entrainements": {
+      "1": {
+        "epoques": 30,
+        "meilleure_epoque": 27,
+        "duree_s": 209.16588639999827,
+        "n_parametres": 37057,
+        "rmse_val": 14.00796571267169,
+        "calcul": "cpu (2 threads)"
+      },
+      "2": {
+        "epoques": 21,
+        "meilleure_epoque": 14,
+        "duree_s": 139.35695359999954,
+        "n_parametres": 37057,
+        "rmse_val": 14.508002830198807,
+        "calcul": "cpu (2 threads)"
+      },
+      "3": {
+        "epoques": 30,
+        "meilleure_epoque": 25,
+        "duree_s": 153.07227160000184,
+        "n_parametres": 37057,
+        "rmse_val": 13.852597410831946,
+        "calcul": "cpu (2 threads)"
+      }
+    },
+    "versions": {
+      "torch": "2.15.0+cpu",
+      "xgboost": "3.4.1",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "joblib": "1.6.0",
+      "scikit-learn": "1.9.1",
+      "scipy": "1.18.1",
+      "matplotlib": "3.11.2"
+    },
+    "python": "3.12.16",
+    "data_sha256": "60f657fb21dbedd7c4591be45b40697a2e2320b30e473d4c9b4cbd5e2d3910bf",
+    "sha256": "10880b2b3cbfb6d5c7e32741ac4a3c758a4a3be6c648c069345dee514760d1f9"
+  },
+  "FD001_mlp.joblib": {
+    "modele": "MLP",
+    "params": {
+      "hidden_size": 64,
+      "n_layers": 3,
+      "dropout": 0.17555137590082093,
+      "lr": 0.0018546127313629306,
+      "weight_decay": 0.0002481624443014984,
+      "batch_size": 64
+    },
+    "entrainements": {
+      "1": {
+        "epoques": 13,
+        "meilleure_epoque": 6,
+        "duree_s": 12.257052900000417,
+        "n_parametres": 54529,
+        "rmse_val": 12.471797207265759,
+        "calcul": "cpu (2 threads)"
+      },
+      "2": {
+        "epoques": 11,
+        "meilleure_epoque": 4,
+        "duree_s": 10.703357599995798,
+        "n_parametres": 54529,
+        "rmse_val": 12.854637004260686,
+        "calcul": "cpu (2 threads)"
+      },
+      "3": {
+        "epoques": 14,
+        "meilleure_epoque": 7,
+        "duree_s": 13.59665259999747,
+        "n_parametres": 54529,
+        "rmse_val": 12.964719706040574,
+        "calcul": "cpu (2 threads)"
+      }
+    },
+    "versions": {
+      "torch": "2.15.0+cpu",
+      "xgboost": "3.4.1",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "joblib": "1.6.0",
+      "scikit-learn": "1.9.1",
+      "scipy": "1.18.1",
+      "matplotlib": "3.11.2"
+    },
+    "python": "3.12.16",
+    "data_sha256": "60f657fb21dbedd7c4591be45b40697a2e2320b30e473d4c9b4cbd5e2d3910bf",
+    "sha256": "c44e6a6d8e8da327c86042d5e91ed035fbf1c017b3ad26b3bdc1236ffb208ab8"
+  },
+  "FD001_xgb.joblib": {
+    "modele": "XGBoost",
+    "params": {
+      "max_depth": 6,
+      "learning_rate": 0.05587097769810167,
+      "subsample": 0.6905106130482412,
+      "colsample_bytree": 0.44120967131830124,
+      "min_child_weight": 14,
+      "reg_lambda": 0.7777638962486078,
+      "reg_alpha": 0.012174127103076254,
+      "gamma": 0.438249596580505
+    },
+    "entrainements": {
+      "1": {
+        "n_arbres": 793,
+        "duree_s": 63.91228169999522,
+        "rmse_val": 13.471773482024293,
+        "calcul": "cpu (2 threads)"
+      },
+      "2": {
+        "n_arbres": 1079,
+        "duree_s": 75.40585209999699,
+        "rmse_val": 13.378328412421611,
+        "calcul": "cpu (2 threads)"
+      },
+      "3": {
+        "n_arbres": 995,
+        "duree_s": 71.60217900000134,
+        "rmse_val": 13.396598408417264,
+        "calcul": "cpu (2 threads)"
+      }
+    },
+    "versions": {
+      "torch": "2.15.0+cpu",
+      "xgboost": "3.4.1",
+      "numpy": "2.5.5",
+      "pandas": "3.1.2",
+      "joblib": "1.6.0",
+      "scikit-learn": "1.9.1",
+      "scipy": "1.18.1",
+      "matplotlib": "3.11.2"
+    },
+    "python": "3.12.16",
+    "data_sha256": "60f657fb21dbedd7c4591be45b40697a2e2320b30e473d4c9b4cbd5e2d3910bf",
+    "sha256": "04de53fbaef57118acf4f22cea714a6d12011b3c1dc055099d64323987529e47"
+  }
+}
