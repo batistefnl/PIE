@@ -1,0 +1,18 @@
+{
+ "date": "2026-12-12T17:40:19",
+ "commande": "python.exe transfert\\zero_shot.py --workers 8",
+ "commit": "4627443b422f6dfda07b970cf36f3c6c63e13e74",
+ "fichiers_modifies": [
+  "?? results/lot4/",
+  "?? transfert/"
+ ],
+ "python": "3.12.10",
+ "torch": "2.4.1+cpu",
+ "xgboost": "2.1.4",
+ "numpy": "2.5.5",
+ "pandas": "3.1.2",
+ "machine": "Intel64 Family 6 Model 154 Stepping 4, GenuineIntel",
+ "systeme": "Windows-11-10.0.26300-SP0",
+ "threads_par_processus": 1,
+ "workers": 8
+}

@@ -18,8 +18,9 @@ Les dossiers de notebooks sont numérotés dans l'ordre de lecture.
 cmapss_tl/                                  Pipeline de données commune (package Python testé, voir plus bas)
 pipeline_etapes/                            Même pipeline en scripts Python, une étape par fichier (01_… à 08_…)
 modeles/                                    Un script par modèle (Transformer, LSTM, MLP, TCN, XGBoost), branché sur la pipeline
-benchmark.py                                Compare les modèles à partir de leurs résultats
-results/                                    Résultats : un sous-dossier par modèle, et benchmark/
+benchmark.py                                Compare les modèles à partir de leurs résultats (Lot 3, FD001)
+transfert/                                  Lot 4 : transfert FD001 → FD002/3/4 (zéro-shot, fine-tuning du LSTM)
+results/                                    Résultats : un sous-dossier par modèle, benchmark/ (Lot 3) et lot4/
 tests/                                      Tests de la pipeline (pytest)
 data/                                       Dataset NASA C-MAPSS (voir plus bas)
 ├── readme.txt                              Description officielle des données
@@ -119,6 +120,41 @@ python modeles/tcn.py --recherche
 python modeles/xgb.py --recherche
 python benchmark.py                     # -> results/benchmark/FD001_benchmark.md, figures .png
 ```
+
+## Lot 4 — transfert : `transfert/`
+
+Les résultats du Lot 3 (`results/<modele>/`, `results/benchmark/`) ne sont pas modifiés ; tout ce
+qui suit écrit dans `results/lot4/`. Diaporama : `Lot4_Transfert_resultats.pptx`.
+
+- **A4.1, sans adaptation** — [`zero_shot.py`](transfert/zero_shot.py) réentraîne les 5 modèles du
+  Lot 3 sur FD001 (mêmes hyperparamètres, graines 1, 2, 3) et les applique à FD002, FD003 et FD004.
+  La normalisation par condition est ajustée sur les moteurs cibles **non étiquetés** (5 des 6
+  conditions de FD002/FD004 n'existent pas dans FD001) ; sur FD003, la normalisation FD001 est
+  aussi testée. Référence : le même modèle entraîné sur toute la cible.
+- **A4.2 à A4.4, fine-tuning du LSTM FD001 → FD002** — [`lstm_fd002.py`](transfert/lstm_fd002.py),
+  quatre bras : cible seule (poids aléatoires), FT complet, FT partiel (deux premières couches LSTM
+  gelées), FT tête (LSTM gelé). Budgets de 1 à 208 moteurs étiquetés, tirages emboîtés (10 tirages
+  pour n ≤ 20, 5 pour n = 50, 3 pour n = 100), 3 graines par tirage. Phases :
+  `lr` (taux d'apprentissage par bras, sur la validation et des tirages réservés), `principal`
+  (courbe de frugalité), `echantillonnage` (tirage aléatoire ou stratifié par régime de panne ou
+  par durée de vie), `normalisation` (statistiques des seuls moteurs étiquetés).
+- [`analyse.py`](transfert/analyse.py) — tableaux, tests (bootstrap apparié, Student, Wilcoxon,
+  correction de Holm) et figures dans `results/lot4/analyse/`, résumé dans `resume.json`.
+- [`presentation.py`](transfert/presentation.py) — le diaporama, sur le modèle de
+  `Benchmark_FD001_resultats.pptx`.
+
+```bash
+python transfert/zero_shot.py                               # A4.1 (5 modèles × 3 graines × 4 jeux)
+python transfert/lstm_fd002.py --phase lr                   # puis : principal, echantillonnage, normalisation
+python transfert/analyse.py
+python transfert/presentation.py
+```
+
+Les tâches tournent en parallèle (`--workers`, un thread par processus) et chaque phase reprend là
+où elle s'est arrêtée : une ligne par tâche dans `*_resultats.csv`, les prédictions par moteur dans
+`*_predictions.csv` et, pour le LSTM, les courbes d'apprentissage dans `*_trajectoires.csv`. Les
+poids des modèles (`modeles_source/`, `modeles_cible/`) ne sont pas versionnés : ils se
+régénèrent à l'identique.
 
 ## Démarche commune (notebooks existants)
 

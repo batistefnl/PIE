@@ -1,0 +1,7 @@
+cible,comparaison,kendall_tau,p,classement
+FD002,FD001 vs sans adaptation,0.7999999999999999,0.08333333333333333,XGBoost < LSTM < MLP < Transformer < TCN
+FD002,FD001 vs cible complète,0.39999999999999997,0.48333333333333334,LSTM < XGBoost < Transformer < MLP < TCN
+FD003,FD001 vs sans adaptation,0.9999999999999999,0.016666666666666666,XGBoost < LSTM < MLP < TCN < Transformer
+FD003,FD001 vs cible complète,0.39999999999999997,0.48333333333333334,MLP < XGBoost < LSTM < Transformer < TCN
+FD004,FD001 vs sans adaptation,0.39999999999999997,0.48333333333333334,XGBoost < LSTM < Transformer < TCN < MLP
+FD004,FD001 vs cible complète,-0.19999999999999998,0.8166666666666667,Transformer < LSTM < MLP < XGBoost < TCN

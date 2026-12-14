@@ -27,3 +27,8 @@ desktop.ini
 
 # Exports de la pipeline (pipeline_etapes/executer_pipeline.py)
 sorties/
+
+# Poids des modèles du Lot 4 (reproductibles avec transfert/zero_shot.py) et journaux d'exécution
+results/lot4/modeles_source/
+results/lot4/modeles_cible/
+results/lot4/**/log*.txt
